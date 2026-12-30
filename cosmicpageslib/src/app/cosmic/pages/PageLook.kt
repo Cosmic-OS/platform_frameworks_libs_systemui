@@ -4,9 +4,6 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Paint
 import android.graphics.Typeface
-import android.graphics.fonts.Font
-import android.graphics.fonts.FontFamily
-import android.graphics.fonts.FontVariationAxis
 import android.view.View
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -16,15 +13,13 @@ import app.cosmic.glass.Backdrop
 import app.cosmic.glass.GlassDrawable
 import app.cosmic.glass.GlassKind
 import app.cosmic.glass.GlassPane
+import app.cosmic.views.Letters
 import app.cosmic.world.Face
 import app.cosmic.world.PhoneTheme
 
 /** The theme the phone wears, as pages need it. Cards are pale by day and dark by night, and what stands on the sky has the sky's ink. */
 object PageLook {
     val CORNER = 26.dp
-
-    private val letters = HashMap<Face, Typeface>()
-    private val body = Face(app.cosmic.R.font.cosmic_jost, 500, 16f, variable = true)
 
     fun isNight(context: Context): Boolean =
         context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
@@ -52,21 +47,9 @@ object PageLook {
     fun typeface(context: Context, theme: PhoneTheme): Typeface = typeface(context, theme.face)
 
     /** The letters of everything else that is ours. */
-    fun body(context: Context): Typeface = typeface(context, body)
+    fun body(context: Context): Typeface = Letters.body(context)
 
-    fun typeface(context: Context, face: Face): Typeface = synchronized(letters) {
-        letters.getOrPut(face) {
-            runCatching {
-                val font = Font.Builder(context.resources, face.font).setWeight(face.weight)
-                if (face.variable) {
-                    font.setFontVariationSettings(
-                        listOfNotNull(FontVariationAxis("wght", face.weight.toFloat()), face.optical?.let { FontVariationAxis("opsz", it) }).toTypedArray(),
-                    )
-                }
-                Typeface.CustomFallbackBuilder(FontFamily.Builder(font.build()).build()).setSystemFallback("sans-serif").build()
-            }.getOrDefault(Typeface.DEFAULT)
-        }
-    }
+    fun typeface(context: Context, face: Face): Typeface = Letters.of(context, face)
 
     /** The faces differ much in size, so a [size] is what it would be in Launchpad's. */
     fun fit(theme: PhoneTheme, size: Float): Float = size * (theme.face.size / 104f).coerceIn(0.62f, 1.2f)

@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Ways to pick a colour: on a planet, with sliders, or from colours that are ready -->
+    <string name="cosmic_hue_planet">Planet</string>
+    <string name="cosmic_hue_sliders">Sliders</string>
+    <string name="cosmic_hue_colours">Colours</string>
+    <!-- What the sliders are for -->
+    <string name="cosmic_hue_colour">Colour</string>
+    <string name="cosmic_hue_strength">Strength</string>
+    <string name="cosmic_hue_light">Light</string>
+    <string name="cosmic_hue_opacity">Opacity</string>
+    <!-- Colours that are close at hand -->
+    <string name="cosmic_hue_theme">Your theme</string>
+    <string name="cosmic_hue_recent">Recent</string>
+    <string name="cosmic_hue_before">The colour from before</string>
+    <string name="cosmic_hue_code">Colour code</string>
+    <string name="cosmic_hue_more">More colours</string>
+    <string name="cosmic_hue_use">Use colour</string>
+
+    <!-- What colours are called. Every colour has the name of the nearest of these, in the order of cosmic_hues -->
+    <string-array name="cosmic_hue_names">
+        <item>Moonlight</item>
+        <item>Moon dust</item>
+        <item>Dark side</item>
+        <item>Deep space</item>
+        <item>Mars</item>
+        <item>Betelgeuse</item>
+        <item>Blood moon</item>
+        <item>Comet</item>
+        <item>Jupiter</item>
+        <item>Sunrise</item>
+        <item>Saturn</item>
+        <item>Sun</item>
+        <item>Aurora</item>
+        <item>Green comet</item>
+        <item>Forest world</item>
+        <item>Uranus</item>
+        <item>Lagoon</item>
+        <item>Pluto</item>
+        <item>Rigel</item>
+        <item>Neptune</item>
+        <item>Midnight</item>
+        <item>Vega</item>
+        <item>Ion</item>
+        <item>Andromeda</item>
+        <item>Violet nebula</item>
+        <item>Orchid nebula</item>
+        <item>Rose nebula</item>
+        <item>Pink dust</item>
+        <item>Supernova</item>
+        <item>Dusk</item>
+    </string-array>
+    <integer-array name="cosmic_hues" translatable="false">
+        <item>0xFFF4F4F6</item>
+        <item>0xFFA9ABB3</item>
+        <item>0xFF2B2B33</item>
+        <item>0xFF0A0A10</item>
+        <item>0xFFC1502E</item>
+        <item>0xFFFF5A3C</item>
+        <item>0xFFD1202B</item>
+        <item>0xFFFFCF8A</item>
+        <item>0xFFC99A6B</item>
+        <item>0xFFFF9A3D</item>
+        <item>0xFFE9C46A</item>
+        <item>0xFFFFD21F</item>
+        <item>0xFF3DDC84</item>
+        <item>0xFF9BE15D</item>
+        <item>0xFF2F6B3A</item>
+        <item>0xFF8FE3E0</item>
+        <item>0xFF1FB5B0</item>
+        <item>0xFFBFA58F</item>
+        <item>0xFF8AB6FF</item>
+        <item>0xFF2F5FE0</item>
+        <item>0xFF141C4F</item>
+        <item>0xFFCFE0FF</item>
+        <item>0xFF4AA3FF</item>
+        <item>0xFF7A4DFF</item>
+        <item>0xFFB06BFF</item>
+        <item>0xFFE05BD6</item>
+        <item>0xFFFF6FAE</item>
+        <item>0xFFFFB3CF</item>
+        <item>0xFFFF2D78</item>
+        <item>0xFF5B3A6E</item>
+    </integer-array>
+</resources>

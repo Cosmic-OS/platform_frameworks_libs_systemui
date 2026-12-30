@@ -9,4 +9,5 @@
     <!-- The room a row had before it made some for the planet in the corner. -->
     <item type="id" name="cosmic_aside" />
     <item name="cosmic_picks" type="id" />
+    <item name="cosmic_colour" type="id" />
 </resources>
