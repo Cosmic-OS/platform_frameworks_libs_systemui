@@ -7,7 +7,12 @@ android_library {
     name: "cosmiclib",
     manifest: "AndroidManifest.xml",
     sdk_version: "system_current",
-    min_sdk_version: "33",
+    // Nothing of it may be used before 33. The permission app, which is made for older phones too, sees to that.
+    min_sdk_version: "30",
+    apex_available: [
+        "//apex_available:platform",
+        "com.android.permission",
+    ],
     static_libs: [
         "androidx.annotation_annotation",
         "androidx.compose.foundation_foundation",

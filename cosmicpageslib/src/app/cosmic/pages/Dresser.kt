@@ -26,6 +26,7 @@ import androidx.core.view.doOnLayout
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
+import androidx.fragment.app.FragmentContainerView
 import androidx.preference.PreferenceFragmentCompat
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager.widget.ViewPager
@@ -41,6 +42,9 @@ class Dresser internal constructor(private val activity: Activity, private val b
 
     private val lists = HashMap<Fragment, Dressed>()
     private val panes = mutableListOf<Pair<View, () -> Unit>>()
+
+    /** The views of fragments whose title is on the sky already. */
+    private val titled = HashSet<View>()
     private var isDressed = false
     private val density get() = activity.resources.displayMetrics.density
 
@@ -60,18 +64,10 @@ class Dresser internal constructor(private val activity: Activity, private val b
         window.setBackgroundDrawable(ColorDrawable(theme.world.top.toArgb()))
         window.isNavigationBarContrastEnforced = false
         content.background = null
-        activity.findViewById<View>(com.android.settingslib.collapsingtoolbar.R.id.content_parent)?.background = null
         bars()
         if (activity !is FragmentActivity || activity.supportFragmentManager.fragments.isEmpty()) book.planetOf(activity, null)?.let(sky::show)
         if (book.dress(activity, null, content, this)) return
-        (content as? ViewGroup)?.descendants?.toList()?.forEach { view ->
-            when (view) {
-                is AppBarLayout -> clear(view)
-                is CollapsingToolbarLayout -> title(view)
-                is Toolbar -> toolbar(view)
-                is SupportToolbar -> toolbar(view)
-            }
-        }
+        head(content)
         // A page without fragments is one sheet, below its title.
         if (activity !is FragmentActivity || activity.supportFragmentManager.fragments.isEmpty()) {
             val page = activity.findViewById<ViewGroup>(com.android.settingslib.collapsingtoolbar.R.id.content_frame)?.getChildAt(0)
@@ -81,17 +77,33 @@ class Dresser internal constructor(private val activity: Activity, private val b
 
     internal fun dress(fragment: Fragment, view: View) {
         if (fragment is DialogFragment && fragment.showsDialog) return
-        if (fragment.parentFragment == null) (book.planetOf(activity, fragment) ?: book.planetOf(activity, null))?.let(sky::show)
+        // It only holds the pages, which come and go.
+        if (view is FragmentContainerView) return
+        val holder = fragment.parentFragment
+        if (holder == null || holder.view is FragmentContainerView) (book.planetOf(activity, fragment) ?: book.planetOf(activity, null))?.let(sky::show)
         if (book.dress(activity, fragment, view, this)) return
         when {
             fragment is PreferenceFragmentCompat -> list(fragment)
-            fragment.parentFragment is PreferenceFragmentCompat || view !is ViewGroup -> Unit
+            holder is PreferenceFragmentCompat || view !is ViewGroup -> Unit
+            // A page with a title of its own, and another fragment below that.
+            view.findViewById<View>(com.android.settingslib.collapsingtoolbar.R.id.content_frame) != null -> Unit
             else -> view.doOnLayout { sheet(view) }
         }
     }
 
+    /** Some pages bring their title along, with a button to go back that is only there by now. */
+    internal fun started(fragment: Fragment) {
+        val view = fragment.view ?: return
+        if (view is FragmentContainerView) return
+        if (isDressed && view.findViewById<View>(com.android.settingslib.collapsingtoolbar.R.id.content_parent) != null && titled.add(view)) head(view)
+    }
+
     internal fun forget(fragment: Fragment) {
         lists.remove(fragment)
+        val view = fragment.view as? ViewGroup ?: return
+        titled.remove(view)
+        val gone = view.descendants.toHashSet<View>() + view
+        panes.removeAll { it.first in gone }
     }
 
     /** Wears what the phone wears now. */
@@ -133,6 +145,18 @@ class Dresser internal constructor(private val activity: Activity, private val b
     }
 
     // ---- The title
+
+    private fun head(page: View) {
+        page.findViewById<View>(com.android.settingslib.collapsingtoolbar.R.id.content_parent)?.background = null
+        (page as? ViewGroup)?.descendants?.toList()?.forEach { view ->
+            when (view) {
+                is AppBarLayout -> clear(view)
+                is CollapsingToolbarLayout -> title(view)
+                is Toolbar -> toolbar(view)
+                is SupportToolbar -> toolbar(view)
+            }
+        }
+    }
 
     private fun clear(bar: AppBarLayout) {
         bar.setBackgroundColor(AndroidColor.TRANSPARENT)

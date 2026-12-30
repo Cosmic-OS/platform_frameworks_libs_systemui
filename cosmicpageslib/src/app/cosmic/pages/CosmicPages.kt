@@ -108,6 +108,8 @@ object CosmicPages {
     private class Fragments(private val dresser: Dresser) : FragmentManager.FragmentLifecycleCallbacks() {
         override fun onFragmentViewCreated(manager: FragmentManager, fragment: Fragment, view: View, savedInstanceState: Bundle?) = dresser.dress(fragment, view)
 
+        override fun onFragmentStarted(manager: FragmentManager, fragment: Fragment) = dresser.started(fragment)
+
         override fun onFragmentViewDestroyed(manager: FragmentManager, fragment: Fragment) = dresser.forget(fragment)
     }
 }

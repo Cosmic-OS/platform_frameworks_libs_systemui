@@ -7,7 +7,12 @@ android_library {
     name: "cosmicpageslib",
     manifest: "AndroidManifest.xml",
     sdk_version: "system_current",
-    min_sdk_version: "36",
+    // The permission app is made for older phones too, but only wears themes on this one.
+    min_sdk_version: "30",
+    apex_available: [
+        "//apex_available:platform",
+        "com.android.permission",
+    ],
     static_libs: [
         "SettingsLibCollapsingToolbarBaseActivity",
         "SettingsLibSettingsTheme",
