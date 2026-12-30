@@ -54,10 +54,10 @@ fun DrawScope.drawAwayGas(theme: PhoneTheme, time: Float, hour: Float) {
 }
 
 /** The stars and the planet. [far] is 1 when the sky has arrived, and less while it is on its way. */
-fun DrawScope.drawAwayWorld(theme: PhoneTheme, time: Float, hour: Float, far: Float = 1f, hero: Hero = Hero.DRAWER) {
+fun DrawScope.drawAwayWorld(theme: PhoneTheme, time: Float, hour: Float, far: Float = 1f, hero: Hero = Hero.DRAWER, planet: Boolean = true) {
     val world = theme.world
     stars(world.stars * if (world.dunes) 1 - daylight(hour) else 1f, page = 0.6f, below = if (world.dunes) 0.4f else 1f)
-    if (world.gas != null) return
+    if (world.gas != null || !planet) return
     val centre = Offset(size.width * hero.x, size.height * hero.y)
     val seen = when (world.globe.kind) {
         Globe.Kind.HOLE -> 0.45f

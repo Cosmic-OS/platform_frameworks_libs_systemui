@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The colours of each theme -->
+    <string name="cosmic_palette_accretion">Accretion</string>
+    <string name="cosmic_palette_beacon">Beacon</string>
+    <string name="cosmic_palette_blood_moon">Blood moon</string>
+    <string name="cosmic_palette_blueshift">Blueshift</string>
+    <string name="cosmic_palette_comet">Comet</string>
+    <string name="cosmic_palette_corona">Corona</string>
+    <string name="cosmic_palette_deep">Deep water</string>
+    <string name="cosmic_palette_dust">Dust</string>
+    <string name="cosmic_palette_enceladus">Enceladus</string>
+    <string name="cosmic_palette_gold">Gold</string>
+    <string name="cosmic_palette_ion">Ion</string>
+    <string name="cosmic_palette_mimas">Mimas</string>
+    <string name="cosmic_palette_moss">Moss</string>
+    <string name="cosmic_palette_penumbra">Penumbra</string>
+    <string name="cosmic_palette_pulsar">Pulsar</string>
+    <string name="cosmic_palette_rust">Rust</string>
+    <string name="cosmic_palette_sheliak">Sheliak</string>
+    <string name="cosmic_palette_signal">Signal</string>
+    <string name="cosmic_palette_sulafat">Sulafat</string>
+    <string name="cosmic_palette_sunset">Blue sunset</string>
+    <string name="cosmic_palette_titan">Titan</string>
+    <string name="cosmic_palette_vega">Vega</string>
+</resources>

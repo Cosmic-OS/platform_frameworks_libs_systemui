@@ -22,6 +22,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas as ComposeCanvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
@@ -40,7 +41,6 @@ import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import java.util.Collections
 import java.util.WeakHashMap
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -63,11 +63,20 @@ class Backdrop {
     var version by mutableIntStateOf(0)
         private set
 
-    private val watchers = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
+    /** The panes in front of the sky, and where each was when it was last drawn. */
+    private val watchers = WeakHashMap<View, IntArray>()
+    private val spot = IntArray(2)
 
     /** Draws [view] again whenever the sky has changed. */
     fun watch(view: View) {
-        watchers += view
+        view.getLocationOnScreen(watchers.getOrPut(view) { IntArray(2) })
+    }
+
+    /** Draws panes again that something else has moved, such as a page that scrolls. To be called before each frame. */
+    fun followMoves() = watchers.forEach { (view, was) ->
+        if (!view.isShown) return@forEach
+        view.getLocationOnScreen(spot)
+        if (!spot.contentEquals(was)) view.invalidate()
     }
 
     /** Draws a sky of [width] by [height] onto [canvas] and keeps it. */
@@ -91,7 +100,7 @@ class Backdrop {
         isReady = true
         // Read without being noticed: a sky that saw its own number change would draw itself for ever.
         Snapshot.withoutReadObservation { version++ }
-        watchers.forEach { if (it.isShown) it.postInvalidateOnAnimation() }
+        watchers.keys.forEach { if (it.isShown) it.postInvalidateOnAnimation() }
     }
 
     fun forget() {
@@ -157,6 +166,7 @@ class GlassPane {
     private val shader = RuntimeShader(GLASS)
     private var made: List<Any>? = null
     private val fromScreen = Matrix()
+    private val paper = Paint(Paint.ANTI_ALIAS_FLAG)
 
     /**
      * Draws a pane of [width] by [height] at the canvas's origin. [toScreen] is where that is on the screen, [glass] how thick
@@ -177,7 +187,13 @@ class GlassPane {
         pressY: Float = 0f,
         press: Float = 0f,
     ): Boolean {
-        if (!behind.isReady || !canvas.isHardwareAccelerated || width < 1f || height < 1f) return false
+        if (width < 1f || height < 1f) return false
+        if (solid) {
+            val round = min(corner, min(width, height) / 2)
+            canvas.drawRoundRect(0f, 0f, width, height, round, round, paper.apply { color = tint.copy(alpha = 1f).toArgb() })
+            return true
+        }
+        if (!behind.isReady || !canvas.isHardwareAccelerated) return false
         if (!toScreen.invert(fromScreen)) return false
         val pad = PAD * density
         val apart = kotlin.math.ceil(width + 2 * pad)
@@ -213,12 +229,15 @@ class GlassPane {
         return true
     }
 
-    private companion object {
+    companion object {
+        /** Whether this app draws plain cards in place of glass, see [app.cosmic.world.PhoneTheme.solid]. */
+        @Volatile var solid = false
+
         /** Room for the shadow around a pane, in dp. */
-        const val PAD = 26f
+        private const val PAD = 26f
 
         /** The glass of v5's design, with finer light, calmer corners, colours that part under a finger and tint only where it is needed. */
-        const val GLASS =
+        private const val GLASS =
             """
 uniform shader sky;
 uniform float2 uApart;
@@ -385,11 +404,29 @@ fun Modifier.keepFor(backdrop: Backdrop, view: View, moving: () -> Unit): Modifi
             }
         }
 
-/** A pane of glass under what this draws. [plain] stands in for it where glass can't be. */
-fun Modifier.glass(corner: Dp, tint: Color, kind: GlassKind = GlassKind.CARD, thickness: Float = 0.5f, plain: Color = tint): Modifier =
-    this then GlassElement(corner, tint, kind, thickness, plain)
+/**
+ * A pane of glass under what this draws. [plain] stands in for it where glass can't be. A row of a long list draws its part of
+ * a pane that goes on [above] and [below] it, so that together the rows look like one.
+ */
+fun Modifier.glass(
+    corner: Dp,
+    tint: Color,
+    kind: GlassKind = GlassKind.CARD,
+    thickness: Float = 0.5f,
+    plain: Color = tint,
+    above: Dp = 0.dp,
+    below: Dp = 0.dp,
+): Modifier = this then GlassElement(corner, tint, kind, thickness, plain, above, below)
 
-private data class GlassElement(val corner: Dp, val tint: Color, val kind: GlassKind, val thickness: Float, val plain: Color) :
+private data class GlassElement(
+    val corner: Dp,
+    val tint: Color,
+    val kind: GlassKind,
+    val thickness: Float,
+    val plain: Color,
+    val above: Dp,
+    val below: Dp,
+) :
     ModifierNodeElement<GlassNode>() {
     override fun create() = GlassNode(this)
 
@@ -409,6 +446,7 @@ private class GlassNode(var look: GlassElement) :
     private var view: View? = null
     private var here: LayoutCoordinates? = null
     private val place = Matrix()
+    private val whole = Matrix()
     private val now = Matrix()
 
     override fun onAttach() {
@@ -451,13 +489,25 @@ private class GlassNode(var look: GlassElement) :
         val behind = currentValueOf(LocalBackdrop)
         val canvas = drawContext.canvas.nativeCanvas
         behind?.version
+        val above = look.above.toPx()
+        val height = size.height + above + look.below.toPx()
+        val isPart = height != size.height
+        whole.set(place)
+        if (isPart) {
+            whole.preTranslate(0f, -above)
+            canvas.save()
+            // Beside the row there is room for the shadow.
+            canvas.clipRect(-size.width, if (above > 0) 0f else -size.height, 2 * size.width, if (look.below > 0.dp) size.height else 2 * size.height)
+            canvas.translate(0f, -above)
+        }
         val drawn =
             behind != null &&
-                pane.draw(canvas, behind, place, size.width, size.height, look.corner.toPx(), look.tint, look.kind, density, look.thickness)
+                pane.draw(canvas, behind, whole, size.width, height, look.corner.toPx(), look.tint, look.kind, density, look.thickness)
         if (!drawn) {
-            val round = min(look.corner.toPx(), min(size.width, size.height) / 2)
-            drawRoundRect(look.plain, cornerRadius = androidx.compose.ui.geometry.CornerRadius(round))
+            val round = min(look.corner.toPx(), min(size.width, height) / 2)
+            drawRoundRect(look.plain, size = Size(size.width, height), cornerRadius = androidx.compose.ui.geometry.CornerRadius(round))
         }
+        if (isPart) canvas.restore()
         drawContent()
     }
 }
