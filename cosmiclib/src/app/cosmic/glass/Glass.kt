@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.util.WeakHashMap
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -119,8 +120,11 @@ class Backdrop {
         soft.discardDisplayList()
     }
 
-    /** Draws the sky as it is, and beside it at [apart] the blurred one, seen from something at [fromScreen]. */
-    internal fun draw(canvas: Canvas, fromScreen: Matrix, pad: Float, apart: Float, height: Float) {
+    /**
+     * Draws the sky as it is, and beside it at [apart] the blurred one, seen from something at [fromScreen]. Beside both, [up]
+     * wide, is what a pane mirrors: the blurred sky from as far above it as [reach], made small.
+     */
+    internal fun draw(canvas: Canvas, fromScreen: Matrix, pad: Float, apart: Float, height: Float, up: Float, reach: Float) {
         for (blurred in 0..1) {
             canvas.save()
             val left = blurred * apart
@@ -136,6 +140,18 @@ class Backdrop {
             }
             canvas.restore()
         }
+        // Nothing is above the sky, so a pane at its top mirrors what is around it.
+        val highest = floatArrayOf(place[0].toFloat(), place[1].toFloat()).also(fromScreen::mapPoints)[1]
+        canvas.save()
+        canvas.clipRect(2 * apart, 0f, 2 * apart + up, height)
+        canvas.translate(2 * apart, 0f)
+        canvas.scale(up / apart, height / reach)
+        canvas.translate(pad, -max(-reach, highest))
+        canvas.concat(fromScreen)
+        canvas.translate(place[0].toFloat(), place[1].toFloat())
+        canvas.scale(sharp.width / soft.width.toFloat(), sharp.height / soft.height.toFloat())
+        canvas.drawRenderNode(soft)
+        canvas.restore()
     }
 
     private companion object {
@@ -170,7 +186,10 @@ internal fun cornerOf(corner: Float, width: Float, height: Float): Pair<Float, F
 
 private const val EARLIEST = 1.53f
 
-/** One pane of glass: it bends what is behind it at its edges, frosts it in the middle and catches the light on its rim. */
+/**
+ * One pane of glass: it bends what is behind it at its edges, frosts it in the middle, catches the light on its rim and
+ * mirrors the sky above it, most of all where it is dark behind.
+ */
 class GlassPane {
     private val node = RenderNode("CosmicGlass")
     private val shader = RuntimeShader(GLASS)
@@ -211,8 +230,9 @@ class GlassPane {
         val apart = kotlin.math.ceil(width + 2 * pad)
         val high = kotlin.math.ceil(height + 2 * pad)
         val now = listOf(width, height, corner, tint, kind, glass, pressX, pressY, press, fade)
-        node.setPosition(0, 0, (apart * 2).toInt(), high.toInt())
-        behind.draw(node.beginRecording(), fromScreen, pad, apart, high)
+        val up = kotlin.math.ceil(apart / 4)
+        node.setPosition(0, 0, (apart * 2 + up).toInt(), high.toInt())
+        behind.draw(node.beginRecording(), fromScreen, pad, apart, high, up, REACH * density)
         node.endRecording()
         if (now != made) {
             made = now
@@ -225,7 +245,11 @@ class GlassPane {
             val (reach, square) = cornerOf(corner, width, height)
             shader.setFloatUniform("uC", reach, square)
             shader.setFloatUniform("uT", tint.red * shade, tint.green * shade, tint.blue * shade, fill)
-            shader.setFloatUniform("uF", if (kind == GlassKind.CHIP) 0.1f + 0.5f * glass else 0.2f + 0.75f * glass)
+            // What is small has little to read on it, and stays clear.
+            val small = 1f - ((min(width, height) / density - 60f) / 140f).coerceIn(0f, 1f)
+            val frost = if (kind == GlassKind.CHIP) (0.1f + 0.5f * glass) * (1f - 0.45f * small) else (0.2f + 0.75f * glass) * (1f - 0.2f * small)
+            shader.setFloatUniform("uF", frost)
+            shader.setFloatUniform("uUp", up)
             shader.setFloatUniform("uX", density)
             shader.setFloatUniform("uBend", kind.bend)
             shader.setFloatUniform("uZoom", kind.zoom)
@@ -249,11 +273,15 @@ class GlassPane {
         /** Room for the shadow around a pane, in dp. */
         private const val PAD = 26f
 
+        /** How far above itself a pane mirrors the sky, in dp. */
+        private const val REACH = 340f
+
         /** The glass of v5's design, with finer light, calmer corners, colours that part under a finger and tint only where it is needed. */
         private const val GLASS =
             """
 uniform shader sky;
 uniform float2 uApart;
+uniform float uUp;
 uniform float4 uR;
 uniform float4 uT;
 uniform float2 uC;
@@ -302,7 +330,8 @@ half4 main(float2 q) {
     float2 way = g + 0.6 * smoothstep(100.0, 220.0, small / uX) * out1 / max(length(out1), 1.0);
     float2 off = -way / max(length(way), 0.001) * f * uBend * w;
     if (uP.z < 0.01) {
-      c = seen(at + off, fr);
+      // Even at rest the rim parts the colours a little.
+      c = float3(seen(at + off * 0.91, fr).r, seen(at + off, fr).g, seen(at + off * 1.09, fr).b);
     } else {
       float3 sum = float3(0.0);
       float3 many = float3(0.0);
@@ -315,12 +344,25 @@ half4 main(float2 q) {
       c = sum / many;
     }
   }
+  // Both edges look up, the closer to them the farther, and the sides look inwards.
+  float edge = 0.5 + abs(out1.y) / uR.w;
+  float2 m = float2(q.x - g.x * t * t * 60.0 * uX, 0.92 - 0.75 * (0.35 * min(edge, 1.0) + 0.65 * t));
+  float3 mirror = float3(sky.eval(float2(2.0 * uApart.x + clamp(m.x * uUp / uApart.x, 1.0, uUp - 1.0), m.y * uApart.y)).rgb);
+  mirror = max(mix(float3(dot(mirror, EYE)), mirror, 1.6), float3(0.0));
+  float most = max(mirror.r, max(mirror.g, mirror.b));
+  mirror = mirror / max(most, 0.25) * min(most * 1.5 + 0.12, 1.0);
+  float dark = 1.0 - smoothstep(0.1, 0.55, dot(c, EYE));
   c = max(mix(float3(dot(c, EYE)), c, 1.5), float3(0.0));
   float bright = clamp(dot(c, EYE), 0.0, 1.0);
   float glare = uGuard.x > 0.5 ? 1.0 - smoothstep(0.15, 0.75, bright) : smoothstep(0.22, 0.8, bright);
   c = mix(c, uT.rgb, min(uT.a + uGuard.y * glare, 0.94));
+  c += mirror * (0.1 + 0.3 * t * t * t) * (0.3 + 0.7 * dark) * max(1.0 - c, float3(0.0));
   c += 0.05 * (1.0 - smoothstep(0.0, uS, q.y - uR.y));
   float deep = max(-d, 0.0) / uX;
+  // The light that went through gathers along the lower edge.
+  float pool = (deep - 3.2) / 2.2;
+  float low = max(g.y, 0.0);
+  c += (mirror * 1.2 + 0.15) * (0.16 * exp(-pool * pool) * low * low * (0.35 + 0.65 * dark));
   float li = dot(g, uL);
   float lobe = li > 0.0 ? li : -0.7 * li;
   float hair = 1.0 - smoothstep(0.35, 1.25, deep);
