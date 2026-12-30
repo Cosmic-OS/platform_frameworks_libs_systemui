@@ -4,6 +4,7 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
 import android.os.SystemClock
 import android.text.Layout
 import android.text.StaticLayout
@@ -91,12 +92,24 @@ class PageHero(context: Context, private var theme: PhoneTheme, private val plan
     private var turned = 1.2f
     private var drawnAt = 0L
 
-    /** How high it is with what it says. */
-    val room = ((CENTRE + RING + 104) * density).toInt()
+    /** From the top to the line the big letters stand on. */
+    private var base = 0f
+    private val bounds = Rect()
+
+    /** How high it is with what it says. The letters of every theme are as high as they look, so what is around them is always the same. */
+    var room = 0
+        private set(value) {
+            if (field == value) return
+            field = value
+            requestLayout()
+            onRoom?.invoke(value)
+        }
+    var onRoom: ((Int) -> Unit)? = null
 
     init {
         id = R.id.cosmic_hero
         paint()
+        write()
         if (ValueAnimator.areAnimatorsEnabled() && theme.motion.pace > 0) {
             grown = 0f
             ValueAnimator.ofFloat(0f, 1f).apply {
@@ -145,17 +158,22 @@ class PageHero(context: Context, private var theme: PhoneTheme, private val plan
     }
 
     private fun write() {
-        val reading = reading ?: return invalidate()
-        val wide = (width - 48 * density).toInt()
+        val wide = ((if (width > 0) width else resources.displayMetrics.widthPixels) - 48 * density).toInt()
         if (wide <= 0) return
         big.lettersOf(context, theme, 44f)
         val long = big.measureText(headline().toString())
         if (long > wide) big.textSize *= wide / long
-        val told = listOfNotNull(title.takeIf { reading.value.isNotEmpty() }, reading.line).joinToString(". ")
+        val told = listOfNotNull(title.takeIf { reading?.value?.isNotEmpty() != false }, reading?.line).joinToString(". ")
         line = StaticLayout.Builder.obtain(told, 0, told.length, small, wide).setAlignment(Layout.Alignment.ALIGN_CENTER).setMaxLines(2)
             .setEllipsize(TextUtils.TruncateAt.END).build()
+        headline().toString().let { big.getTextBounds(it, 0, it.length, bounds) }
+        base = (CENTRE + RING + ABOVE) * density - bounds.top
+        room = (base + lineTop() + (line?.height ?: 0) + BELOW * density).toInt()
         invalidate()
     }
+
+    /** Some letters and old figures reach below the line. */
+    private fun lineTop() = maxOf(bounds.bottom, 0) + BETWEEN * density
 
     private fun headline(): CharSequence = reading?.value?.takeIf(CharSequence::isNotEmpty) ?: title
 
@@ -193,11 +211,10 @@ class PageHero(context: Context, private var theme: PhoneTheme, private val plan
         }
         if (reading != null) {
             val head = headline().toString()
-            val base = y + (RING + 26) * density - big.fontMetrics.ascent * 0.82f
             canvas.drawText(head, x - big.measureText(head) / 2, base, big)
             line?.let {
                 canvas.save()
-                canvas.translate((width - it.width) / 2f, base + 12 * density)
+                canvas.translate((width - it.width) / 2f, base + lineTop())
                 it.draw(canvas)
                 canvas.restore()
             }
@@ -209,6 +226,11 @@ class PageHero(context: Context, private var theme: PhoneTheme, private val plan
         /** Where the planet is from the top, and how wide its ring is, in dp. */
         private const val CENTRE = 112f
         private const val RING = 98f
+
+        /** The room above the big letters, between them and the line, and below that, in dp. */
+        private const val ABOVE = 24f
+        private const val BETWEEN = 14f
+        private const val BELOW = 24f
 
         private val kinds = listOf(Globe.Kind.BANDS, Globe.Kind.ROCK, Globe.Kind.ICE, Globe.Kind.BANDS, Globe.Kind.EARTH)
 

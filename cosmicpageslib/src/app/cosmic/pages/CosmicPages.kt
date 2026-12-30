@@ -96,7 +96,8 @@ object CosmicPages {
 
         /** Whether something else is seen through or beside its window. */
         private fun isDialog(activity: Activity): Boolean {
-            val looks = activity.theme.obtainStyledAttributes(intArrayOf(android.R.attr.windowIsTranslucent, android.R.attr.windowIsFloating, android.R.attr.windowNoDisplay))
+            // In the order of their numbers, or some are not found.
+            val looks = activity.theme.obtainStyledAttributes(intArrayOf(android.R.attr.windowIsFloating, android.R.attr.windowIsTranslucent, android.R.attr.windowNoDisplay))
             return try {
                 looks.getBoolean(0, false) || looks.getBoolean(1, false) || looks.getBoolean(2, false)
             } finally {

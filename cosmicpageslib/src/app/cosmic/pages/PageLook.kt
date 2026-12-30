@@ -45,8 +45,8 @@ object PageLook {
     /** Text on a card. */
     fun cardInk(context: Context): Int = (if (isNight(context)) Color(0xFFF6F4F2) else Color(0xFF15171E)).toArgb()
 
-    fun glass(view: View, backdrop: Backdrop, theme: PhoneTheme, corner: Dp = CORNER, kind: GlassKind = GlassKind.CARD): GlassDrawable =
-        GlassDrawable(view, { backdrop }, tint(view.context, theme), corner, kind, thickness = theme.glass)
+    fun glass(view: View, backdrop: Backdrop, theme: PhoneTheme, corner: Dp = CORNER, kind: GlassKind = GlassKind.CARD, tint: Color = tint(view.context, theme)): GlassDrawable =
+        GlassDrawable(view, { backdrop }, tint, corner, kind, thickness = theme.glass)
 
     /** The letters of a theme's clock, for its titles and numbers. */
     fun typeface(context: Context, theme: PhoneTheme): Typeface = typeface(context, theme.face)

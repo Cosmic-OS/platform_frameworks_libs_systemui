@@ -5,5 +5,8 @@
     <item type="id" name="cosmic_hero" />
     <!-- Marks what sees to its colours itself. -->
     <item type="id" name="cosmic_ink" />
+    <item type="id" name="cosmic_pane" />
+    <!-- The room a row had before it made some for the planet in the corner. -->
+    <item type="id" name="cosmic_aside" />
     <item name="cosmic_picks" type="id" />
 </resources>

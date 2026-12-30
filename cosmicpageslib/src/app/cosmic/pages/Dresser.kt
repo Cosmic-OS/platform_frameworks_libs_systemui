@@ -3,31 +3,47 @@ package app.cosmic.pages
 import android.app.Activity
 import android.content.res.ColorStateList
 import android.graphics.Color as AndroidColor
+import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.DrawableWrapper
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.StateListDrawable
+import android.graphics.drawable.VectorDrawable
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
 import android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
 import android.widget.Button
+import android.widget.CompoundButton
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
+import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toolbar
 import androidx.appcompat.widget.Toolbar as SupportToolbar
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.ColorUtils
+import androidx.cardview.widget.CardView
 import androidx.core.view.children
 import androidx.core.view.descendants
 import androidx.core.view.doOnLayout
+import androidx.core.view.isVisible
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
 import androidx.fragment.app.FragmentContainerView
 import androidx.preference.PreferenceFragmentCompat
+import androidx.preference.PreferenceGroup
+import androidx.preference.PreferenceGroupAdapter
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager.widget.ViewPager
 import androidx.viewpager2.widget.ViewPager2
@@ -35,6 +51,8 @@ import app.cosmic.glass.GlassKind
 import app.cosmic.world.PhoneTheme
 import com.google.android.material.appbar.AppBarLayout
 import com.google.android.material.appbar.CollapsingToolbarLayout
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.card.MaterialCardView
 
 /** Puts one activity under the theme's sky: its title on the sky, its groups of settings on glass, and the planet of its page above them. */
 class Dresser internal constructor(private val activity: Activity, private val book: PageBook) {
@@ -68,10 +86,12 @@ class Dresser internal constructor(private val activity: Activity, private val b
         if (activity !is FragmentActivity || activity.supportFragmentManager.fragments.isEmpty()) book.planetOf(activity, null)?.let(sky::show)
         if (book.dress(activity, null, content, this)) return
         head(content)
+        cards(content)
         // A page without fragments is one sheet, below its title.
         if (activity !is FragmentActivity || activity.supportFragmentManager.fragments.isEmpty()) {
             val page = activity.findViewById<ViewGroup>(com.android.settingslib.collapsingtoolbar.R.id.content_frame)?.getChildAt(0)
-            if (page is ViewGroup) page.doOnLayout { sheet(page) }
+            // Fragments may have come by then, and dress themselves.
+            if (page is ViewGroup) page.doOnLayout { if (activity !is FragmentActivity || activity.supportFragmentManager.fragments.isEmpty()) sheet(page) }
         }
     }
 
@@ -80,14 +100,17 @@ class Dresser internal constructor(private val activity: Activity, private val b
         // It only holds the pages, which come and go.
         if (view is FragmentContainerView) return
         val holder = fragment.parentFragment
-        if (holder == null || holder.view is FragmentContainerView) (book.planetOf(activity, fragment) ?: book.planetOf(activity, null))?.let(sky::show)
+        if (holder == null || holder.view is FragmentContainerView) sky.show(book.planetOf(activity, fragment))
         if (book.dress(activity, fragment, view, this)) return
         when {
             fragment is PreferenceFragmentCompat -> list(fragment)
             holder is PreferenceFragmentCompat || view !is ViewGroup -> Unit
             // A page with a title of its own, and another fragment below that.
             view.findViewById<View>(com.android.settingslib.collapsingtoolbar.R.id.content_frame) != null -> Unit
-            else -> view.doOnLayout { sheet(view) }
+            else -> {
+                cards(view)
+                view.doOnLayout { sheet(view) }
+            }
         }
     }
 
@@ -245,26 +268,51 @@ class Dresser internal constructor(private val activity: Activity, private val b
         val hero = if (page != null && room != null) PageHero(activity, theme, page.planet, activity.title ?: "") else null
         list.addItemDecoration(groups, 0)
         list.background = null
-        (fragment.view as? ViewGroup)?.descendants?.forEach(::bare)
+        fragment.view?.let(::cards)
+        // What a page says when there is nothing on it.
+        (fragment.view?.findViewById<View>(android.R.id.empty) as? TextView)?.let(::ink)
         list.clipToPadding = false
         list.isVerticalFadingEdgeEnabled = true
         list.setFadingEdgeLength((22 * density).toInt())
         list.addOnChildAttachStateChangeListener(object : RecyclerView.OnChildAttachStateChangeListener {
-            override fun onChildViewAttachedToWindow(row: View) = ink(row)
+            override fun onChildViewAttachedToWindow(row: View) {
+                // Rows are cut to the shape of what is behind them. That is the pane of the group here, and the row itself has no shape.
+                row.outlineProvider = null
+                // Pages may add it later.
+                if (hero != null) (list.adapter as? PreferenceGroupAdapter)?.getItem(list.getChildAdapterPosition(row).coerceAtLeast(0))?.takeIf { it.javaClass.simpleName in SAID }?.let { list.post { it.isVisible = false } }
+                ink(row)
+                cards(row)
+                aside(list, row)
+            }
+
             override fun onChildViewDetachedFromWindow(row: View) = Unit
         })
+        // Nothing goes on below the bar at the bottom, where it would not fade.
+        list.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> list.clipBounds = Rect(0, 0, list.width, list.height) }
+        // Rows that are written anew where they are get their own colours back.
+        list.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> list.children.forEach(::ink) }
+        // The planet says the same, and has a ring for it.
+        if (hero != null) fragment.preferenceScreen?.let(::unsaid)
         val dressed = Dressed(list, groups, page, hero)
         lists[fragment] = dressed
         // Too low a window for the planet above the list.
         if (page != null && hero == null) sky.show(page.planet)
         if (hero != null) {
             sky.hero = SkyView.NONE
+            sky.show(null)
             groups.above = hero.room
-            room!!.addView(hero, 0, FrameLayout.LayoutParams(MATCH_PARENT, hero.room))
+            room!!.addView(hero, 0, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            hero.onRoom = { room -> list.post { groups.above = room } }
             val bars = (activity.findViewById<View>(android.R.id.content) as? ViewGroup)?.descendants?.filterIsInstance<CollapsingToolbarLayout>()?.toList().orEmpty()
             val follow = {
-                val first = list.getChildAt(0)
-                val y = if (first != null && list.getChildAdapterPosition(first) == 0) (first.top - hero.room).toFloat() else -hero.room.toFloat()
+                // Rows that are on their way out still are children of the list, but have no place in it any more.
+                val rows = list.layoutManager
+                val first = rows?.findViewByPosition(0)
+                val y = when {
+                    first != null -> (rows.getDecoratedTop(first) - (first.layoutParams as ViewGroup.MarginLayoutParams).topMargin).toFloat()
+                    rows == null || rows.childCount == 0 -> 0f
+                    else -> -hero.room.toFloat()
+                }
                 if (hero.translationY != y || y == 0f) {
                     hero.translationY = y
                     hero.alpha = (1f + y / hero.room * 1.3f).coerceIn(0f, 1f)
@@ -279,6 +327,12 @@ class Dresser internal constructor(private val activity: Activity, private val b
         read(dressed)
     }
 
+    private fun unsaid(group: PreferenceGroup) {
+        (0 until group.preferenceCount).map(group::getPreference).forEach {
+            if (it is PreferenceGroup) unsaid(it) else if (it.javaClass.simpleName in SAID) it.isVisible = false
+        }
+    }
+
     private fun read(dressed: Dressed) {
         val page = dressed.page ?: return
         val hero = dressed.hero ?: return
@@ -289,9 +343,27 @@ class Dresser internal constructor(private val activity: Activity, private val b
         }
     }
 
+    /** Whether [paint] shows nothing until it is touched. */
+    private fun isBare(paint: Drawable?): Boolean = when (paint) {
+        null -> true
+        is RippleDrawable -> (0 until paint.numberOfLayers).all { paint.getId(it) == android.R.id.mask }
+        is ColorDrawable -> paint.alpha == 0
+        else -> false
+    }
+
+    /** Whether there is no card between [part] and the sky. */
+    private fun isOnSky(part: View): Boolean =
+        generateSequence(part.parent as? View) { it.parent as? View }.takeWhile { it !is RecyclerView && it.id != android.R.id.content }.all { isBare(it.background) }
+
+    /** A small sign in one colour, or what is behind one, and not a picture. */
+    private fun isSign(image: ImageView): Boolean {
+        val paint = image.drawable as? VectorDrawable ?: return false
+        return paint.intrinsicWidth <= SIGN * density || (image.parent as ViewGroup).children.any { it !== image && it.id == android.R.id.icon }
+    }
+
     /** Text without a card behind it stands on the sky, and has its colour. */
     fun ink(row: View) {
-        if (row.background != null || row.getTag(R.id.cosmic_ink) != null) return
+        if (!isBare(row.background) || row.getTag(R.id.cosmic_ink) != null) return
         when (row) {
             is Button, is EditText -> Unit
             is TextView -> {
@@ -299,10 +371,141 @@ class Dresser internal constructor(private val activity: Activity, private val b
                 row.setTextColor((if (isTitle) theme.ink else theme.muted).toArgb())
                 row.setLinkTextColor(theme.accent.toArgb())
             }
-            is ImageView -> if (row.id == android.R.id.icon) row.imageTintList = ColorStateList.valueOf(theme.muted.toArgb())
+            is ImageView -> if (row.id == android.R.id.icon || isSign(row)) {
+                row.imageTintList = ColorStateList.valueOf(theme.muted.toArgb())
+                // This would win over the tint.
+                if (row.drawable?.colorFilter != null) row.setColorFilter(theme.muted.toArgb())
+            }
             is RecyclerView, is AppBarLayout -> Unit
             is ViewGroup -> row.children.forEach(::ink)
         }
+    }
+
+    /** What is on [page] with a card, a bar or a wide button of its own gets glass for that. Icons and what calls out keep their colour. */
+    private fun cards(page: View) {
+        if (page is ViewGroup) page.descendants.toList().forEach(::card)
+    }
+
+    private fun card(part: View) {
+        bare(part)
+        if (part.getTag(R.id.cosmic_pane) != null) return
+        when {
+            // The rows of a page see to themselves. Those of a list on the page come later.
+            part is RecyclerView -> if (part.id != androidx.preference.R.id.recycler_view) {
+                part.setTag(R.id.cosmic_pane, true)
+                part.addOnChildAttachStateChangeListener(object : RecyclerView.OnChildAttachStateChangeListener {
+                    override fun onChildViewAttachedToWindow(row: View) {
+                        card(row)
+                        cards(row)
+                    }
+
+                    override fun onChildViewDetachedFromWindow(row: View) = Unit
+                })
+            }
+            part is MaterialCardView -> {
+                part.setCardBackgroundColor(AndroidColor.TRANSPARENT)
+                part.strokeWidth = 0
+                part.cardElevation = 0f
+                pane(part, PageLook.CORNER.value)
+            }
+            part is CardView -> if (part.cardBackgroundColor.defaultColor in quiet) choice(part)
+            part.javaClass.simpleName == "BannerMessageView" -> pane(part, PageLook.CORNER.value)
+            part is MaterialButton -> if (part.backgroundTintList?.defaultColor in quiet) {
+                part.backgroundTintList = null
+                pane(part, Float.MAX_VALUE, GlassKind.CHIP)
+                wear(part) {
+                    part.setTextColor(inks())
+                    part.iconTint = inks()
+                }
+            }
+            part is ImageView || part is CompoundButton || part is ProgressBar -> Unit
+            else -> painted(part)
+        }
+    }
+
+    /** A [card] to pick lights up in the accent when it is the one, and the picture on it has no ground of its own. */
+    private fun choice(card: CardView) {
+        val corner = (card.radius / density).dp
+        card.setTag(R.id.cosmic_pane, true)
+        card.cardElevation = 0f
+        wear(card) {
+            val (l, t, r, b) = listOf(card.paddingLeft, card.paddingTop, card.paddingRight, card.paddingBottom)
+            card.background = StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_selected), PageLook.glass(card, sky.backdrop, theme, corner, GlassKind.CHOSEN, lerp(PageLook.tint(activity, theme), theme.accent, 0.36f)))
+                addState(intArrayOf(), PageLook.glass(card, sky.backdrop, theme, corner))
+            }
+            card.setPadding(l, t, r, b)
+            card.descendants.forEach { part ->
+                if (part is ImageView) shapeOf(part.background)?.takeIf { it.shape == GradientDrawable.RECTANGLE }?.let { (it.mutate() as GradientDrawable).setColor(ColorUtils.setAlphaComponent(PageLook.cardInk(activity), 0x1A)) }
+                if (part is TextView && part !is Button) part.setTextColor(inks())
+            }
+        }
+    }
+
+    /** Takes the paint off [part] if that is one of the usual colours for cards. */
+    private fun painted(part: View) {
+        val shape = shapeOf(part.background) ?: return
+        if (shape.shape != GradientDrawable.RECTANGLE || shape.color?.defaultColor !in quiet) return
+        val isAlone = part.background.let { it === shape || it is RippleDrawable && it.numberOfLayers == 1 && it.getDrawable(0) === shape }
+        if (isAlone) {
+            pane(part, (shape.cornerRadii?.max() ?: shape.cornerRadius) / density, if (part is TextView) GlassKind.CHIP else GlassKind.CARD)
+        } else {
+            // There is more in it than the shape, such as an arrow, and room around it.
+            part.setTag(R.id.cosmic_pane, true)
+            wear(part) { shapeOf(part.background.mutate())?.setColor(ColorUtils.setAlphaComponent(if (isOnSky(part)) theme.ink.toArgb() else PageLook.cardInk(activity), 0x24)) }
+        }
+        val texts = (if (part is ViewGroup) part.descendants else sequenceOf(part)).filter { it is TextView && it !is Button }
+        wear(part) { texts.forEach { if (!isAlone && isOnSky(part)) (it as TextView).setTextColor(theme.ink.toArgb()) else (it as TextView).setTextColor(inks()) } }
+    }
+
+    private fun shapeOf(paint: Drawable?): GradientDrawable? = when (paint) {
+        is GradientDrawable -> paint
+        is DrawableWrapper -> shapeOf(paint.drawable)
+        is LayerDrawable -> (0 until paint.numberOfLayers).filter { paint.getId(it) != android.R.id.mask }.firstNotNullOfOrNull { shapeOf(paint.getDrawable(it)) }
+        else -> null
+    }
+
+    private fun pane(part: View, corner: Float, kind: GlassKind = GlassKind.CARD) {
+        part.setTag(R.id.cosmic_pane, true)
+        // More than half the height makes round ends. The height itself isn't known yet, or changes with what is on the card.
+        glass(part, minOf(corner, ROUND), kind)
+    }
+
+    /** The colour of text on glass, and the one for what is off. */
+    private fun inks(): ColorStateList {
+        val ink = PageLook.cardInk(activity)
+        return ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()), intArrayOf(ColorUtils.setAlphaComponent(ink, 0x61), ink))
+    }
+
+    /** The colours of cards, and of bars and buttons that don't call out. */
+    private val quiet: Set<Int> by lazy {
+        listOf(
+            com.android.settingslib.widget.theme.R.color.settingslib_materialColorSurfaceBright,
+            com.android.settingslib.widget.theme.R.color.settingslib_materialColorSurfaceContainer,
+            com.android.settingslib.widget.theme.R.color.settingslib_materialColorSurfaceContainerHigh,
+            com.android.settingslib.widget.theme.R.color.settingslib_materialColorSecondaryContainer,
+            com.android.settingslib.widget.theme.R.color.settingslib_materialColorPrimaryContainer,
+        ).map(activity::getColor).toSet()
+    }
+
+    /** Text at the top of a page keeps clear of the planet in the corner. */
+    private fun aside(list: RecyclerView, row: View) {
+        // It may have been somewhere else before.
+        (row.getTag(R.id.cosmic_aside) as? Int)?.let { own ->
+            row.setPaddingRelative(row.paddingStart, row.paddingTop, own, row.paddingBottom)
+            row.setTag(R.id.cosmic_aside, null)
+        }
+        val at = list.getChildAdapterPosition(row)
+        if (at !in 0..3 || row.background != null || lists.values.any { it.list === list && it.hero != null }) return
+        if (row !is ViewGroup || row.descendants.none { it is TextView && it.isVisible && it.text.length > LONG }) return
+        fun move() {
+            val room = (PLANET * density).toInt()
+            if (row.paddingEnd >= room || row.getTag(R.id.cosmic_aside) != null) return
+            row.setTag(R.id.cosmic_aside, row.paddingEnd)
+            row.setPaddingRelative(row.paddingStart, row.paddingTop, room, row.paddingBottom)
+        }
+        // What is before it may be hidden and take no room.
+        if (at == 0) move() else row.post { if (row.isAttachedToWindow && !list.canScrollVertically(-1) && row.top < CLEAR * density) move() }
     }
 
     // ---- Anything else
@@ -312,6 +515,11 @@ class Dresser internal constructor(private val activity: Activity, private val b
         if (view.background is app.cosmic.glass.GlassDrawable || view.height == 0 || view.id == android.R.id.content) return
         val inside = (view as ViewGroup).descendants
         if (inside.any { it is ViewPager || it is ViewPager2 || it.javaClass.name.endsWith("ComposeView") || it.id == androidx.preference.R.id.recycler_view }) return
+        // One that has cards already doesn't need another around them.
+        if (inside.any { it.javaClass.simpleName.endsWith("MainSwitchBar") }) {
+            cards(view)
+            return ink(view)
+        }
         val margin = view.layoutParams as? ViewGroup.MarginLayoutParams
         if (margin != null) {
             val side = (12 * density).toInt()
@@ -346,7 +554,23 @@ class Dresser internal constructor(private val activity: Activity, private val b
     }
 
     private companion object {
+        /** Corners that make anything as low as a bar round at the ends, in dp. */
+        const val ROUND = 60f
+
+        /** How large a sign is at most, in dp. */
+        const val SIGN = 48f
+
+        /** What says the same as the heading: how full something is, and how the battery does. */
+        val SAID = setOf("UsageProgressBarPreference", "BatteryHeaderTextPreference")
+
         /** How tall a window has to be in dp for a planet to have room. */
         const val TALL = 560
+
+        /** How many letters make more than a heading, and how far the planet in the corner reaches into a page in dp. */
+        const val LONG = 40
+        const val PLANET = 128f
+
+        /** Text that begins this far down in dp is below the planet. */
+        const val CLEAR = 72f
     }
 }

@@ -7,6 +7,8 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
 import android.view.View
+import androidx.preference.PreferenceCategory
+import androidx.preference.PreferenceGroupAdapter
 import androidx.recyclerview.widget.RecyclerView
 import app.cosmic.glass.Backdrop
 import app.cosmic.glass.GlassDrawable
@@ -45,7 +47,16 @@ class GlassGroups(private val list: RecyclerView, private val backdrop: Backdrop
     }
 
     override fun getItemOffsets(out: Rect, view: View, parent: RecyclerView, state: RecyclerView.State) {
-        out.set(0, if (above > 0 && parent.getChildAdapterPosition(view) == 0) above else 0, 0, 0)
+        val at = parent.getChildAdapterPosition(view)
+        out.set(0, if (at == 0) (if (above == 0 && view.background != null) (GAP * density).toInt() else above) else if (at > 0 && isNext(view, at)) (GAP * density).toInt() else 0, 0, 0)
+    }
+
+    /** Whether a group begins right after another. A heading, or the room of one without a title, would be between them. */
+    private fun isNext(row: View, at: Int): Boolean {
+        val states = row.drawableState
+        if (row.background == null || state_first !in states && state_single !in states) return false
+        val rows = list.adapter as? PreferenceGroupAdapter ?: return false
+        return rows.getItem(at - 1) !is PreferenceCategory && rows.getItem(at) !is PreferenceCategory
     }
 
     override fun onDraw(canvas: Canvas, parent: RecyclerView, state: RecyclerView.State) {
@@ -110,5 +121,8 @@ class GlassGroups(private val list: RecyclerView, private val backdrop: Backdrop
     private companion object {
         /** How far groups keep from the sides of the screen, in dp. */
         const val EDGE = 16f
+
+        /** The room between two groups without a heading, in dp. */
+        const val GAP = 10f
     }
 }
