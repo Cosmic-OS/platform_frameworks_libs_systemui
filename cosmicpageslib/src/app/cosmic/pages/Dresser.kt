@@ -1,0 +1,293 @@
+package app.cosmic.pages
+
+import android.app.Activity
+import android.content.res.ColorStateList
+import android.graphics.Color as AndroidColor
+import android.graphics.drawable.ColorDrawable
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+import android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.ImageView
+import android.widget.TextView
+import android.widget.Toolbar
+import androidx.appcompat.widget.Toolbar as SupportToolbar
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.dp
+import androidx.core.graphics.ColorUtils
+import androidx.core.view.children
+import androidx.core.view.descendants
+import androidx.core.view.doOnLayout
+import androidx.fragment.app.DialogFragment
+import androidx.fragment.app.Fragment
+import androidx.preference.PreferenceFragmentCompat
+import androidx.recyclerview.widget.RecyclerView
+import androidx.viewpager.widget.ViewPager
+import androidx.viewpager2.widget.ViewPager2
+import app.cosmic.glass.GlassKind
+import app.cosmic.world.PhoneTheme
+import com.google.android.material.appbar.AppBarLayout
+import com.google.android.material.appbar.CollapsingToolbarLayout
+
+/** Puts one activity under the theme's sky: its title on the sky, its groups of settings on glass, and the planet of its page above them. */
+class Dresser internal constructor(private val activity: Activity, private val book: PageBook) {
+    private class Dressed(val list: RecyclerView, val groups: GlassGroups, val page: Page?, val hero: PageHero?)
+
+    private val lists = HashMap<Fragment, Dressed>()
+    private val panes = mutableListOf<Pair<View, () -> Unit>>()
+    private var isDressed = false
+    private val density get() = activity.resources.displayMetrics.density
+
+    /** The theme that is worn here, by day or by night. */
+    var theme: PhoneTheme = PageLook.theme(activity)
+        private set
+
+    val sky by lazy { SkyView(activity) }
+
+    internal fun dress() {
+        if (isDressed) return
+        isDressed = true
+        val window = activity.window
+        val content = activity.findViewById<View>(android.R.id.content) ?: return
+        // Behind the content and not in it, as pages give that room for the bars of the system.
+        (window.decorView as ViewGroup).addView(sky, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        window.setBackgroundDrawable(ColorDrawable(theme.world.top.toArgb()))
+        window.isNavigationBarContrastEnforced = false
+        content.background = null
+        activity.findViewById<View>(com.android.settingslib.collapsingtoolbar.R.id.content_parent)?.background = null
+        bars()
+        if (book.dress(activity, null, content, this)) return
+        (content as? ViewGroup)?.descendants?.toList()?.forEach { view ->
+            when (view) {
+                is AppBarLayout -> clear(view)
+                is CollapsingToolbarLayout -> title(view)
+                is Toolbar -> toolbar(view)
+                is SupportToolbar -> toolbar(view)
+            }
+        }
+    }
+
+    internal fun dress(fragment: Fragment, view: View) {
+        if (fragment is DialogFragment && fragment.showsDialog) return
+        if (book.dress(activity, fragment, view, this)) return
+        when {
+            fragment is PreferenceFragmentCompat -> list(fragment)
+            fragment.parentFragment is PreferenceFragmentCompat || view !is ViewGroup -> Unit
+            else -> view.doOnLayout { sheet(view) }
+        }
+    }
+
+    internal fun forget(fragment: Fragment) {
+        lists.remove(fragment)
+    }
+
+    /** Wears what the phone wears now. */
+    internal fun follow() {
+        val next = PageLook.theme(activity)
+        if (next == theme) return
+        theme = next
+        if (!isDressed) return
+        sky.follow(next)
+        activity.window.setBackgroundDrawable(ColorDrawable(next.world.top.toArgb()))
+        bars()
+        panes.forEach { it.second() }
+        lists.values.forEach { dressed ->
+            dressed.groups.follow(next)
+            dressed.hero?.follow(next)
+            dressed.list.children.forEach(::ink)
+        }
+    }
+
+    internal fun readAgain() = lists.values.forEach(::read)
+
+    /** Keeps [dress] in step with the theme for as long as [view] is there. */
+    fun wear(view: View, dress: () -> Unit) {
+        panes += view to dress
+        dress()
+    }
+
+    /** Puts [view] on a pane of glass. */
+    fun glass(view: View, corner: Float = PageLook.CORNER.value, kind: GlassKind = GlassKind.CARD) = wear(view) {
+        val (l, t, r, b) = listOf(view.paddingLeft, view.paddingTop, view.paddingRight, view.paddingBottom)
+        view.background = PageLook.glass(view, sky.backdrop, theme, corner.dp, kind)
+        view.setPadding(l, t, r, b)
+    }
+
+    private fun bars() {
+        val light = APPEARANCE_LIGHT_STATUS_BARS or APPEARANCE_LIGHT_NAVIGATION_BARS
+        activity.window.insetsController?.setSystemBarsAppearance(if (theme.world.light) light else 0, light)
+    }
+
+    // ---- The title
+
+    private fun clear(bar: AppBarLayout) {
+        bar.setBackgroundColor(AndroidColor.TRANSPARENT)
+        bar.statusBarForeground = null
+        bar.isLiftOnScroll = false
+        bar.setLiftable(false)
+        bar.elevation = 0f
+        bar.stateListAnimator = null
+    }
+
+    private fun title(bar: CollapsingToolbarLayout) = wear(bar) {
+        bar.contentScrim = null
+        bar.statusBarScrim = null
+        bar.background = null
+        bar.setExpandedTitleColor(theme.ink.toArgb())
+        bar.setCollapsedTitleTextColor(titleInk(bar))
+        bar.setExpandedTitleTypeface(PageLook.typeface(activity, theme))
+        bar.setCollapsedTitleTypeface(PageLook.typeface(activity, theme))
+    }
+
+    /** The name of a page is not said twice: while its planet is there with the name below, there is none in the bar. */
+    private fun titleInk(bar: View): Int {
+        val ink = theme.ink.toArgb()
+        val dressed = lists.values.firstOrNull { it.hero != null && it.list.isShown } ?: return ink
+        val hero = dressed.hero ?: return ink
+        val gone = (-hero.translationY / hero.room * 2.4f - 1f).coerceIn(0f, 1f)
+        return ColorUtils.setAlphaComponent(ink, (gone * 255).toInt())
+    }
+
+    private fun toolbar(bar: Toolbar) = wear(bar) {
+        val ink = theme.ink.toArgb()
+        bar.background = null
+        bar.setTitleTextColor(ink)
+        bar.setSubtitleTextColor(theme.muted.toArgb())
+        bar.overflowIcon?.mutate()?.setTint(ink)
+        if (bar.navigationIcon != null) bar.navigationIcon = back(ink)
+        bar.doOnLayout { bar.children.filterIsInstance<ImageButton>().forEach(::round) }
+        tools(bar)
+    }
+
+    private fun toolbar(bar: SupportToolbar) = wear(bar) {
+        val ink = theme.ink.toArgb()
+        bar.background = null
+        bar.setTitleTextColor(ink)
+        bar.setSubtitleTextColor(theme.muted.toArgb())
+        bar.overflowIcon?.mutate()?.setTint(ink)
+        if (bar.navigationIcon != null) bar.navigationIcon = back(ink)
+        bar.doOnLayout { bar.children.filterIsInstance<ImageButton>().forEach(::round) }
+        tools(bar)
+    }
+
+    private fun back(ink: Int) = activity.getDrawable(R.drawable.cosmic_back)?.mutate()?.apply { setTint(ink) }
+
+    /** The button to go back is a drop of glass. */
+    private fun round(button: ImageButton) {
+        val size = (46 * density).toInt()
+        button.minimumWidth = size
+        button.scaleType = ImageView.ScaleType.CENTER
+        button.layoutParams = button.layoutParams.apply {
+            width = size
+            height = size
+        }
+        button.background = PageLook.glass(button, sky.backdrop, theme, 23.dp, GlassKind.CHIP)
+    }
+
+    /** What pages add to the bar later stands on the sky too. */
+    private fun tools(bar: ViewGroup) {
+        if (bar.getTag(R.id.cosmic_ink) != null) return
+        bar.setTag(R.id.cosmic_ink, true)
+        bar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            val ink = theme.ink.toArgb()
+            bar.descendants.filterIsInstance<TextView>().filter { it !is EditText && it !is com.google.android.material.button.MaterialButton }.forEach { item ->
+                if (item.currentTextColor != ink && item.background !is ColorDrawable) item.setTextColor(ink)
+                item.compoundDrawables.forEach { it?.setTint(ink) }
+            }
+        }
+    }
+
+    // ---- Settings
+
+    private fun list(fragment: PreferenceFragmentCompat) {
+        val list = fragment.listView ?: return
+        val groups = GlassGroups(list, sky.backdrop, theme)
+        val page = book.pageOf(activity, fragment)?.takeIf { activity.resources.configuration.screenHeightDp >= TALL }
+        val room = list.parent as? FrameLayout
+        val hero = if (page != null && room != null) PageHero(activity, theme, page.planet, activity.title ?: "") else null
+        list.addItemDecoration(groups, 0)
+        list.background = null
+        list.clipToPadding = false
+        list.isVerticalFadingEdgeEnabled = true
+        list.setFadingEdgeLength((22 * density).toInt())
+        list.addOnChildAttachStateChangeListener(object : RecyclerView.OnChildAttachStateChangeListener {
+            override fun onChildViewAttachedToWindow(row: View) = ink(row)
+            override fun onChildViewDetachedFromWindow(row: View) = Unit
+        })
+        val dressed = Dressed(list, groups, page, hero)
+        lists[fragment] = dressed
+        if (hero != null) {
+            sky.hero = SkyView.NONE
+            groups.above = hero.room
+            room!!.addView(hero, 0, FrameLayout.LayoutParams(MATCH_PARENT, hero.room))
+            val bars = (activity.findViewById<View>(android.R.id.content) as? ViewGroup)?.descendants?.filterIsInstance<CollapsingToolbarLayout>()?.toList().orEmpty()
+            val follow = {
+                val first = list.getChildAt(0)
+                val y = if (first != null && list.getChildAdapterPosition(first) == 0) (first.top - hero.room).toFloat() else -hero.room.toFloat()
+                if (hero.translationY != y || y == 0f) {
+                    hero.translationY = y
+                    hero.alpha = (1f + y / hero.room * 1.3f).coerceIn(0f, 1f)
+                    bars.forEach { it.setCollapsedTitleTextColor(titleInk(it)) }
+                }
+            }
+            list.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+                override fun onScrolled(list: RecyclerView, dx: Int, dy: Int) = follow()
+            })
+            list.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> follow() }
+        }
+        read(dressed)
+    }
+
+    private fun read(dressed: Dressed) {
+        val page = dressed.page ?: return
+        val hero = dressed.hero ?: return
+        val context = activity
+        CosmicPages.read {
+            val reading = runCatching { page.read(context) }.getOrElse { Reading("") }
+            hero.post { hero.say(reading) }
+        }
+    }
+
+    /** Text without a card behind it stands on the sky, and has its colour. */
+    fun ink(row: View) {
+        if (row.background != null || row.getTag(R.id.cosmic_ink) != null) return
+        when (row) {
+            is Button, is EditText -> Unit
+            is TextView -> {
+                val isTitle = row.id == android.R.id.title
+                row.setTextColor((if (isTitle) theme.ink else theme.muted).toArgb())
+                row.setLinkTextColor(theme.accent.toArgb())
+            }
+            is ImageView -> if (row.id == android.R.id.icon) row.imageTintList = ColorStateList.valueOf(theme.muted.toArgb())
+            is RecyclerView, is AppBarLayout -> Unit
+            is ViewGroup -> row.children.forEach(::ink)
+        }
+    }
+
+    // ---- Anything else
+
+    /** A page that isn't made of preferences is one sheet of glass, so that all that is on it can be read. */
+    private fun sheet(view: View) {
+        if (view.background is app.cosmic.glass.GlassDrawable || view.height == 0 || view.id == android.R.id.content) return
+        val inside = (view as ViewGroup).descendants
+        if (inside.any { it is ViewPager || it is ViewPager2 || it.javaClass.name.endsWith("ComposeView") || it.id == androidx.preference.R.id.recycler_view }) return
+        val margin = view.layoutParams as? ViewGroup.MarginLayoutParams
+        if (margin != null) {
+            val side = (12 * density).toInt()
+            margin.setMargins(margin.leftMargin + side, margin.topMargin, margin.rightMargin + side, margin.bottomMargin)
+            view.layoutParams = margin
+        }
+        view.clipToOutline = true
+        glass(view)
+    }
+
+    private companion object {
+        /** How tall a window has to be in dp for a planet to have room. */
+        const val TALL = 560
+    }
+}

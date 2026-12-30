@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The sky behind a page, and the planet above its settings. -->
+    <item type="id" name="cosmic_sky" />
+    <item type="id" name="cosmic_hero" />
+    <!-- Marks what sees to its colours itself. -->
+    <item type="id" name="cosmic_ink" />
+    <item name="cosmic_picks" type="id" />
+</resources>

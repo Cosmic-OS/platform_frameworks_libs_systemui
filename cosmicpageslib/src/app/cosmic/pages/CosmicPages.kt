@@ -1,0 +1,107 @@
+package app.cosmic.pages
+
+import android.app.Activity
+import android.app.Application
+import android.content.Context
+import android.database.ContentObserver
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.util.Log
+import android.view.View
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentActivity
+import androidx.fragment.app.FragmentManager
+import app.cosmic.core.Globe
+import app.cosmic.world.PhoneTheme
+import java.util.WeakHashMap
+import java.util.concurrent.Executors
+
+/** A page with a planet of its own. [read] says what stands below it, and is asked away from the main thread. */
+class Page(val planet: Globe, val read: (Context) -> Reading)
+
+/** What an app knows about its own pages. */
+interface PageBook {
+    /** The planet of the page that [fragment] is, or null if it has none. */
+    fun pageOf(activity: Activity, fragment: Fragment): Page? = null
+
+    /** Whether [activity] keeps its own looks. */
+    fun isPlain(activity: Activity): Boolean = false
+
+    /** Dresses what only the app knows about in [view], the view of [fragment] or of [activity] itself. True if nothing else is to be done to it. */
+    fun dress(activity: Activity, fragment: Fragment?, view: View, dresser: Dresser): Boolean = false
+}
+
+/** Lets every page of an app wear the theme of the phone, and follow it. */
+object CosmicPages {
+    private val reader = Executors.newSingleThreadExecutor { Thread(it, "CosmicPages").apply { priority = Thread.MIN_PRIORITY + 2 } }
+    private val dressers = WeakHashMap<Activity, Dresser>()
+
+    /** Runs [what] in turn with everything else that pages have to read, away from the main thread. */
+    fun read(what: () -> Unit) = reader.execute { runCatching(what).onFailure { Log.w("CosmicPages", "Something can't be read", it) } }
+
+    /** [view] stands on the sky and sees to the colours of its text itself. */
+    fun keepInk(view: View) = view.setTag(R.id.cosmic_ink, true)
+
+    /** The one that dresses [activity], or null if it keeps its own looks. */
+    @JvmStatic fun of(activity: Activity): Dresser? = dressers[activity]
+
+    @JvmStatic
+    fun install(app: Application, book: PageBook) {
+        app.registerActivityLifecycleCallbacks(Watcher(book))
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) = dressers.values.toList().forEach(Dresser::follow)
+        }
+        // There may be no settings yet, as in a test.
+        runCatching { app.contentResolver.registerContentObserver(Settings.Secure.getUriFor(PhoneTheme.WORN), false, observer) }
+            .onFailure { Log.w("CosmicPages", "The theme can't be followed", it) }
+    }
+
+    private class Watcher(private val book: PageBook) : Application.ActivityLifecycleCallbacks {
+        override fun onActivityPreCreated(activity: Activity, savedInstanceState: Bundle?) {
+            if (book.isPlain(activity) || isDialog(activity)) return
+            val dresser = Dresser(activity, book)
+            dressers[activity] = dresser
+            if (activity is FragmentActivity) activity.supportFragmentManager.registerFragmentLifecycleCallbacks(Fragments(dresser), true)
+        }
+
+        // It may have finished itself while it was made, and has no content then.
+        override fun onActivityPostCreated(activity: Activity, savedInstanceState: Bundle?) {
+            if (!activity.isFinishing) dressers[activity]?.dress()
+        }
+
+        override fun onActivityResumed(activity: Activity) {
+            dressers[activity]?.run {
+                follow()
+                readAgain()
+            }
+        }
+
+        override fun onActivityDestroyed(activity: Activity) {
+            dressers.remove(activity)
+        }
+
+        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+        override fun onActivityStarted(activity: Activity) = Unit
+        override fun onActivityPaused(activity: Activity) = Unit
+        override fun onActivityStopped(activity: Activity) = Unit
+        override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+
+        /** Whether something else is seen through or beside its window. */
+        private fun isDialog(activity: Activity): Boolean {
+            val looks = activity.theme.obtainStyledAttributes(intArrayOf(android.R.attr.windowIsTranslucent, android.R.attr.windowIsFloating, android.R.attr.windowNoDisplay))
+            return try {
+                looks.getBoolean(0, false) || looks.getBoolean(1, false) || looks.getBoolean(2, false)
+            } finally {
+                looks.recycle()
+            }
+        }
+    }
+
+    private class Fragments(private val dresser: Dresser) : FragmentManager.FragmentLifecycleCallbacks() {
+        override fun onFragmentViewCreated(manager: FragmentManager, fragment: Fragment, view: View, savedInstanceState: Bundle?) = dresser.dress(fragment, view)
+
+        override fun onFragmentViewDestroyed(manager: FragmentManager, fragment: Fragment) = dresser.forget(fragment)
+    }
+}

@@ -1,0 +1,31 @@
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+// Dresses apps made of pages of preferences in the theme the phone wears. An app installs it once and all its pages follow.
+android_library {
+    name: "cosmicpageslib",
+    manifest: "AndroidManifest.xml",
+    sdk_version: "system_current",
+    min_sdk_version: "36",
+    static_libs: [
+        "SettingsLibCollapsingToolbarBaseActivity",
+        "SettingsLibSettingsTheme",
+        "androidx.annotation_annotation",
+        "androidx.appcompat_appcompat",
+        "androidx.compose.ui_ui",
+        "androidx.compose.ui_ui-graphics",
+        "androidx.core_core",
+        "androidx.core_core-ktx",
+        "androidx.fragment_fragment",
+        "androidx.preference_preference",
+        "androidx.recyclerview_recyclerview",
+        "androidx.viewpager2_viewpager2",
+        "androidx.viewpager_viewpager",
+        "com.google.android.material_material",
+        "cosmiclib",
+    ],
+    srcs: ["src/**/*.kt"],
+    resource_dirs: ["res"],
+    kotlincflags: ["-Xjvm-default=all"],
+}
