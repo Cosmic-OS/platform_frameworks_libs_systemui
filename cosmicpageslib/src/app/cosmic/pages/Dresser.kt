@@ -25,6 +25,7 @@ import androidx.core.view.descendants
 import androidx.core.view.doOnLayout
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentActivity
 import androidx.preference.PreferenceFragmentCompat
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager.widget.ViewPager
@@ -61,6 +62,7 @@ class Dresser internal constructor(private val activity: Activity, private val b
         content.background = null
         activity.findViewById<View>(com.android.settingslib.collapsingtoolbar.R.id.content_parent)?.background = null
         bars()
+        if (activity !is FragmentActivity || activity.supportFragmentManager.fragments.isEmpty()) book.planetOf(activity, null)?.let(sky::show)
         if (book.dress(activity, null, content, this)) return
         (content as? ViewGroup)?.descendants?.toList()?.forEach { view ->
             when (view) {
@@ -70,10 +72,16 @@ class Dresser internal constructor(private val activity: Activity, private val b
                 is SupportToolbar -> toolbar(view)
             }
         }
+        // A page without fragments is one sheet, below its title.
+        if (activity !is FragmentActivity || activity.supportFragmentManager.fragments.isEmpty()) {
+            val page = activity.findViewById<ViewGroup>(com.android.settingslib.collapsingtoolbar.R.id.content_frame)?.getChildAt(0)
+            if (page is ViewGroup) page.doOnLayout { sheet(page) }
+        }
     }
 
     internal fun dress(fragment: Fragment, view: View) {
         if (fragment is DialogFragment && fragment.showsDialog) return
+        if (fragment.parentFragment == null) (book.planetOf(activity, fragment) ?: book.planetOf(activity, null))?.let(sky::show)
         if (book.dress(activity, fragment, view, this)) return
         when {
             fragment is PreferenceFragmentCompat -> list(fragment)
@@ -91,6 +99,7 @@ class Dresser internal constructor(private val activity: Activity, private val b
         val next = PageLook.theme(activity)
         if (next == theme) return
         theme = next
+        Dye.wear(activity, PhoneTheme.read(activity.contentResolver))
         if (!isDressed) return
         sky.follow(next)
         activity.window.setBackgroundDrawable(ColorDrawable(next.world.top.toArgb()))
@@ -212,6 +221,7 @@ class Dresser internal constructor(private val activity: Activity, private val b
         val hero = if (page != null && room != null) PageHero(activity, theme, page.planet, activity.title ?: "") else null
         list.addItemDecoration(groups, 0)
         list.background = null
+        (fragment.view as? ViewGroup)?.descendants?.forEach(::bare)
         list.clipToPadding = false
         list.isVerticalFadingEdgeEnabled = true
         list.setFadingEdgeLength((22 * density).toInt())
@@ -221,6 +231,8 @@ class Dresser internal constructor(private val activity: Activity, private val b
         })
         val dressed = Dressed(list, groups, page, hero)
         lists[fragment] = dressed
+        // Too low a window for the planet above the list.
+        if (page != null && hero == null) sky.show(page.planet)
         if (hero != null) {
             sky.hero = SkyView.NONE
             groups.above = hero.room
@@ -284,6 +296,29 @@ class Dresser internal constructor(private val activity: Activity, private val b
         }
         view.clipToOutline = true
         glass(view)
+        inside.toList().forEach { part ->
+            bare(part)
+            if (part is RecyclerView) part.addOnChildAttachStateChangeListener(object : RecyclerView.OnChildAttachStateChangeListener {
+                override fun onChildViewAttachedToWindow(row: View) = bare(row)
+                override fun onChildViewDetachedFromWindow(row: View) = Unit
+            })
+        }
+    }
+
+    /** Lets the glass be seen through a [view] that is painted in the colour of an ordinary page. */
+    private fun bare(view: View) {
+        val paint = view.background as? ColorDrawable ?: return
+        if (paint.color in grounds) view.background = null
+    }
+
+    /** What ordinary pages are painted with. */
+    private val grounds: Set<Int> by lazy {
+        val kinds = activity.theme.obtainStyledAttributes(intArrayOf(android.R.attr.colorBackground))
+        val own = try { kinds.getColor(0, 0) } finally { kinds.recycle() }
+        setOf(own) + listOf(
+            com.android.settingslib.widget.theme.R.color.settingslib_materialColorSurface, com.android.settingslib.widget.theme.R.color.settingslib_materialColorSurfaceContainer,
+            com.android.settingslib.widget.theme.R.color.settingslib_materialColorSurfaceContainerLow, com.android.settingslib.widget.theme.R.color.settingslib_materialColorSurfaceBright,
+        ).map(activity::getColor) - AndroidColor.TRANSPARENT
     }
 
     private companion object {

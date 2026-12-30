@@ -26,6 +26,9 @@ interface PageBook {
     /** The planet of the page that [fragment] is, or null if it has none. */
     fun pageOf(activity: Activity, fragment: Fragment): Page? = null
 
+    /** The planet beside the title of a page that has no [Page] of its own, or of an [activity] without fragments. Null for the theme's own. */
+    fun planetOf(activity: Activity, fragment: Fragment?): Globe? = null
+
     /** Whether [activity] keeps its own looks. */
     fun isPlain(activity: Activity): Boolean = false
 
@@ -60,7 +63,10 @@ object CosmicPages {
 
     private class Watcher(private val book: PageBook) : Application.ActivityLifecycleCallbacks {
         override fun onActivityPreCreated(activity: Activity, savedInstanceState: Bundle?) {
-            if (book.isPlain(activity) || isDialog(activity)) return
+            if (book.isPlain(activity)) return
+            // Dialogs have the colours too.
+            Dye.wear(activity, PhoneTheme.read(activity.contentResolver))
+            if (isDialog(activity)) return
             val dresser = Dresser(activity, book)
             dressers[activity] = dresser
             if (activity is FragmentActivity) activity.supportFragmentManager.registerFragmentLifecycleCallbacks(Fragments(dresser), true)

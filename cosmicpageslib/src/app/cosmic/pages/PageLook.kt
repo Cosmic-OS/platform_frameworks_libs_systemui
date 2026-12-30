@@ -34,9 +34,12 @@ object PageLook {
 
     /** What cards are tinted with. */
     fun tint(context: Context, theme: PhoneTheme): Color {
+        return if (!isNight(context)) Color(0xFFF7F7FB) else nightTint(theme)
+    }
+
+    internal fun nightTint(theme: PhoneTheme): Color {
         val sheet = theme.world.sheet
-        return if (!isNight(context)) Color(0xFFF7F7FB)
-        else Color((0.05f + sheet.red * 0.72f) / 2, (0.06f + sheet.green * 0.72f) / 2, (0.095f + sheet.blue * 0.72f) / 2)
+        return Color((0.05f + sheet.red * 0.72f) / 2, (0.06f + sheet.green * 0.72f) / 2, (0.095f + sheet.blue * 0.72f) / 2)
     }
 
     /** Text on a card. */

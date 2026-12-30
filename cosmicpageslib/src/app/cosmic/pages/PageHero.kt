@@ -218,6 +218,9 @@ class PageHero(context: Context, private var theme: PhoneTheme, private val plan
             glow = colour, tilt = (index % 7 - 3) / 8f, open = 0.28f,
         )
 
+        /** The same, for whoever doesn't know [Color]. */
+        fun planet(colour: Int, index: Int): Globe = planet(Color(colour), index)
+
         /** The planet of what is about power. */
         fun eclipse(glow: Color) = Globe(Globe.Kind.ECLIPSE, Color(0xFF0C0B10), Color.Black, Color(0xFFFFF0DC), glow = glow)
 

@@ -7,13 +7,17 @@ import android.graphics.RenderNode
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewTreeObserver
+import android.view.animation.DecelerateInterpolator
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas as ComposeCanvas
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import app.cosmic.core.Globe
 import app.cosmic.glass.Backdrop
+import app.cosmic.sky.globe
 import app.cosmic.world.Hero
 import app.cosmic.world.PhoneTheme
 import app.cosmic.world.drawAwayGas
@@ -33,6 +37,11 @@ class SkyView(context: Context) : View(context) {
 
     var theme: PhoneTheme = PageLook.theme(context)
         private set
+
+    /** The planet of the page, which has risen as far as [risen], and stands where the theme's own would. */
+    private var planet: Globe? = null
+    private var risen = 1f
+    private var rising: ValueAnimator? = null
 
     private val hour get() = LocalTime.now().run { hour + minute / 60f }
     private val gas = RenderNode("CosmicPageGas").apply { setUseCompositingLayer(true, null) }
@@ -63,6 +72,27 @@ class SkyView(context: Context) : View(context) {
         invalidate()
     }
 
+    /** Lets [next] rise beside the title, or the theme's own planet if it is null. */
+    fun show(next: Globe?) {
+        if (next === planet) return
+        planet = next
+        rising?.cancel()
+        openedAt = SystemClock.uptimeMillis()
+        if (next == null || theme.motion.pace == 0f || !ValueAnimator.areAnimatorsEnabled()) {
+            risen = 1f
+            return invalidate()
+        }
+        rising = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 760
+            interpolator = DecelerateInterpolator(2.2f)
+            addUpdateListener {
+                risen = it.animatedValue as Float
+                invalidate()
+            }
+            start()
+        }
+    }
+
     override fun onVisibilityAggregated(isVisible: Boolean) {
         super.onVisibilityAggregated(isVisible)
         openedAt = SystemClock.uptimeMillis()
@@ -81,11 +111,20 @@ class SkyView(context: Context) : View(context) {
         val hour = hour
         backdrop.record(canvas, this, width, height, resources.displayMetrics.density) { sky ->
             if (sky.isHardwareAccelerated) drawGas(sky, hour) else draw(sky) { drawAwayGas(theme, time, hour) }
-            draw(sky) { drawAwayWorld(theme, time, hour, hero = at) }
+            val planet = planet
+            draw(sky) { drawAwayWorld(theme, time, hour, hero = at, planet = planet == null) }
+            if (planet != null) draw(sky) { drawPlanet(planet, wide) }
         }
         // Somebody may leave the phone at a page for long, so the sky comes to rest.
         val moves = theme.motion.pace > 0 && ValueAnimator.areAnimatorsEnabled() && now - openedAt < MOVES_FOR
         if (moves) postInvalidateDelayed(FRAME) else drawnAt = 0
+    }
+
+    private fun DrawScope.drawPlanet(planet: Globe, wide: Float) {
+        val far = if (planet.ring != null) 0.66f else 1f
+        val radius = size.width * PAGE.radius * wide * far * (0.6f + 0.4f * risen)
+        val centre = Offset(size.width * (if (layoutDirection == LayoutDirection.Rtl) 1 - PAGE.x else PAGE.x), size.height * PAGE.y + (1 - risen) * radius * 0.7f)
+        globe(planet, centre, radius, alpha = risen, spin = time * 0.14f + 1.2f)
     }
 
     /** The cloud has no edges, so a third of the pixels will do. */
@@ -105,7 +144,7 @@ class SkyView(context: Context) : View(context) {
     }
 
     private fun draw(canvas: Canvas, what: DrawScope.() -> Unit) =
-        scope.draw(Density(context), LayoutDirection.Ltr, ComposeCanvas(canvas), Size(width.toFloat(), height.toFloat()), what)
+        scope.draw(Density(context), if (layoutDirection == LAYOUT_DIRECTION_RTL) LayoutDirection.Rtl else LayoutDirection.Ltr, ComposeCanvas(canvas), Size(width.toFloat(), height.toFloat()), what)
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
@@ -128,6 +167,9 @@ class SkyView(context: Context) : View(context) {
 
         /** Beside the title. */
         val HOME = Hero(0.8f, 0.2f, 0.29f)
+
+        /** The planet of a page, a little out of the picture so that the title has room. */
+        private val PAGE = Hero(0.88f, 0.125f, 0.19f)
 
         /** Rising from below, as on About phone. */
         val RISING = Hero(0.5f, 1.03f, 0.86f)
