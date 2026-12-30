@@ -5,6 +5,7 @@ import androidx.compose.runtime.snapshots.Snapshot
 import android.animation.ValueAnimator
 import android.graphics.Canvas
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
@@ -125,13 +126,30 @@ class Backdrop {
     }
 }
 
-/** How a pane is made. [CHIP] is for what is small, [SHEET] for what covers half the screen, and [CHOSEN] is full of colour. */
-enum class GlassKind(internal val bend: Float, internal val tint: Float, internal val more: Float) {
-    CARD(54f, 1f, 0f),
-    CHIP(58f, 0.55f, 0f),
-    SHEET(54f, 1f, 0.1f),
-    CHOSEN(54f, 0f, 0.86f),
+/**
+ * How a pane is made. [CHIP] is for what is small, [SHEET] for what covers half the screen, and [CHOSEN] is full of colour.
+ * [bend] is how far things at its edge are moved, counted in widths of the edge that bends, [zoom] how much larger things look through its middle, and [guard] how much more tint there is where
+ * what is behind would swallow the text.
+ */
+enum class GlassKind(internal val bend: Float, internal val tint: Float, internal val more: Float, internal val zoom: Float, internal val guard: Float) {
+    CARD(2f, 1f, 0f, 0.02f, 0.26f),
+    CHIP(2f, 0.5f, 0f, 0.06f, 0.24f),
+    SHEET(2f, 1f, 0.12f, 0f, 0.24f),
+    CHOSEN(1.5f, 0f, 0.8f, 0.02f, 0f),
 }
+
+/**
+ * The corner of a pane as the shader wants it: how far along the edges it reaches, and how square its curve is. A curve that
+ * begins early looks calmer than a part of a circle, but needs a straight edge to begin on, so pills stay round.
+ */
+internal fun cornerOf(corner: Float, width: Float, height: Float): Pair<Float, Float> {
+    val half = min(width, height) / 2
+    val round = min(corner, half)
+    val early = if (round < 1f) 1f else (0.8f * half / round).coerceIn(1f, EARLIEST)
+    return round * early to 2f + 1.34f * (early - 1f) / (EARLIEST - 1f)
+}
+
+private const val EARLIEST = 1.53f
 
 /** One pane of glass: it bends what is behind it at its edges, frosts it in the middle and catches the light on its rim. */
 class GlassPane {
@@ -172,15 +190,18 @@ class GlassPane {
             made = now
             val pale = tint.luminance() > 0.5f
             val shade = if (pale || kind == GlassKind.CHOSEN || kind == GlassKind.SHEET) 1f else 0.8f
-            val fill = ((0.06f + 0.56f * glass + if (pale) 0.3f else 0f) * kind.tint + kind.more).coerceAtMost(0.92f)
+            val fill = ((0.02f + 0.28f * glass + if (pale) 0.3f else 0f) * kind.tint + kind.more).coerceAtMost(0.92f)
             shader.setFloatUniform("uApart", apart, high)
             shader.setFloatUniform("uR", pad, pad, width, height)
-            shader.setFloatUniform("uC", min(corner, min(width, height) / 2))
+            val (reach, square) = cornerOf(corner, width, height)
+            shader.setFloatUniform("uC", reach, square)
             shader.setFloatUniform("uT", tint.red * shade, tint.green * shade, tint.blue * shade, fill)
-            shader.setFloatUniform("uF", if (kind == GlassKind.CHIP) 0.15f + 0.55f * glass else 0.2f + 0.75f * glass)
+            shader.setFloatUniform("uF", if (kind == GlassKind.CHIP) 0.1f + 0.5f * glass else 0.2f + 0.75f * glass)
             shader.setFloatUniform("uX", density)
             shader.setFloatUniform("uBend", kind.bend)
-            shader.setFloatUniform("uL", -0.522f, -0.853f)
+            shader.setFloatUniform("uZoom", kind.zoom)
+            shader.setFloatUniform("uGuard", if (pale) 1f else 0f, kind.guard)
+            shader.setFloatUniform("uL", LIGHT_X, LIGHT_Y)
             shader.setFloatUniform("uP", pressX + pad, pressY + pad, press)
             node.setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader, "sky"))
         }
@@ -196,56 +217,155 @@ class GlassPane {
         /** Room for the shadow around a pane, in dp. */
         const val PAD = 26f
 
-        /** The glass of v5's design, line for line. */
+        /** The glass of v5's design, with finer light, calmer corners, colours that part under a finger and tint only where it is needed. */
         const val GLASS =
             """
 uniform shader sky;
 uniform float2 uApart;
 uniform float4 uR;
 uniform float4 uT;
-uniform float uC;
+uniform float2 uC;
 uniform float uF;
 uniform float uX;
 uniform float uBend;
+uniform float uZoom;
+uniform float2 uGuard;
 uniform float2 uL;
 uniform float3 uP;
+const float3 EYE = float3(0.2126, 0.7152, 0.0722);
 float3 seen(float2 p, float f) {
   p = clamp(p, float2(1.0), uApart - 1.0);
   float3 a = float3(sky.eval(p).rgb);
   float3 b = float3(sky.eval(p + float2(uApart.x, 0.0)).rgb);
   return mix(a, b, clamp(f * 2.0, 0.0, 1.0));
 }
-float sd(float2 p) {
-  float2 h = uR.zw * 0.5;
-  float2 d = abs(p - uR.xy - h) - h + uC;
-  return min(max(d.x, d.y), 0.0) + length(max(d, float2(0.0))) - uC;
-}
+""" + SHAPE + """
 half4 main(float2 q) {
   if (q.x > uApart.x) return half4(0.0);
-  float d = sd(q);
-  float2 g = float2(sd(q + float2(1.0, 0.0)) - sd(q - float2(1.0, 0.0)), sd(q + float2(0.0, 1.0)) - sd(q - float2(0.0, 1.0)));
-  g /= max(length(g), 0.001);
+  float3 s = shape(q);
+  float d = s.x;
+  float2 g = s.yz;
   float within = 1.0 - smoothstep(-0.75, 0.75, d);
-  float shadow = exp(-max(d, 0.0) / (9.0 * uX)) * 0.26 * (1.0 - within);
+  float close = max(d, 0.0) / uX;
+  float below = max(shape(q - float2(0.0, 5.0 * uX)).x, 0.0) / uX;
+  float shadow = (0.1 * exp(-close / 3.0) + 0.17 * exp(-below / 10.0)) * (1.0 - smoothstep(10.0, 24.0, close)) * (1.0 - within);
   if (within <= 0.0) return half4(0.0, 0.0, 0.0, half(shadow));
-  float w = min(22.0 * uX, min(uR.z, uR.w) * 0.5);
+  float2 out1 = q - uR.xy - uR.zw * 0.5;
+  float2 at = q - out1 * uZoom;
+  if (uP.z > 0.0) {
+    float2 v = q - uP.xy;
+    float near = 1.0 - smoothstep(0.0, 90.0 * uX, length(v));
+    at -= v * near * near * 0.16 * uP.z;
+  }
+  float small = min(uR.z, uR.w);
+  float w = clamp(small * 0.3, 8.0 * uX, 24.0 * uX);
   float t = clamp(1.0 + d / w, 0.0, 1.0);
-  float f = 1.0 - sqrt(max(0.0, 1.0 - t * t));
-  float2 off = -g * f * uBend * uX;
-  float fr = uF * (1.0 - 0.8 * t * t);
-  float3 c = float3(seen(q + off * 0.88, fr).r, seen(q + off, fr).g, seen(q + off * 1.12, fr).b);
-  c = max(mix(float3(dot(c, float3(0.3, 0.59, 0.11))), c, 1.3), float3(0.0));
-  c = mix(c, uT.rgb, uT.a);
-  c += 0.035 * (1.0 - (q.y - uR.y) / max(uR.w, 1.0));
+  float fr = uF * (1.0 - 0.94 * smoothstep(0.1, 0.8, t));
+  float3 c;
+  if (t <= 0.0) {
+    c = seen(at, fr);
+  } else {
+    float f = 1.0 - sqrt(max(0.0, 1.0 - t * t));
+    float2 way = g + 0.6 * smoothstep(100.0, 220.0, small / uX) * out1 / max(length(out1), 1.0);
+    float2 off = -way / max(length(way), 0.001) * f * uBend * w;
+    if (uP.z < 0.01) {
+      c = seen(at + off, fr);
+    } else {
+      float3 sum = float3(0.0);
+      float3 many = float3(0.0);
+      for (int i = 0; i < 6; i++) {
+        float u = float(i) / 5.0;
+        float3 m = max(float3(u * 1.6 - 0.6, 1.0 - abs(u - 0.5) * 2.2, 1.0 - u * 1.6), float3(0.0));
+        sum += seen(at + off * (1.0 + 0.36 * (u - 0.5) * uP.z), fr) * m;
+        many += m;
+      }
+      c = sum / many;
+    }
+  }
+  c = max(mix(float3(dot(c, EYE)), c, 1.5), float3(0.0));
+  float bright = clamp(dot(c, EYE), 0.0, 1.0);
+  float glare = uGuard.x > 0.5 ? 1.0 - smoothstep(0.15, 0.75, bright) : smoothstep(0.22, 0.8, bright);
+  c = mix(c, uT.rgb, min(uT.a + uGuard.y * glare, 0.94));
+  c += 0.05 * (1.0 - smoothstep(0.0, 0.9, (q.y - uR.y) / max(uR.w, 1.0)));
+  float deep = max(-d, 0.0) / uX;
   float li = dot(g, uL);
-  float e = 1.0 - smoothstep(0.0, 1.5 * uX, abs(d + 0.9 * uX));
-  c += e * (0.08 + 0.62 * pow(max(li, 0.0), 2.0) + 0.3 * pow(max(-li, 0.0), 2.0)) + pow(t, 5.0) * (0.05 + 0.1 * max(li, 0.0));
-  c += uP.z * 0.3 * exp(-dot(q - uP.xy, q - uP.xy) / (3600.0 * uX * uX));
+  float lobe = li > 0.0 ? li : -0.7 * li;
+  float hair = 1.0 - smoothstep(0.35, 1.25, deep);
+  float sheen = 1.0 - smoothstep(0.0, 8.0, deep);
+  c += hair * (0.12 + 0.58 * lobe * lobe) + sheen * sheen * (0.03 + 0.17 * lobe);
+  c += uP.z * (0.2 * exp(-dot(q - uP.xy, q - uP.xy) / (3600.0 * uX * uX)));
+  c += (fract(sin(dot(q, float2(12.9898, 78.233))) * 43758.5453) - 0.5) / 160.0;
   return half4(half3(clamp(c, 0.0, 1.0) * within), half(within + shadow));
 }
 """
     }
 }
+
+/** The light on the edge of a pane without the pane, for glass that the system frosts because it is over another app. */
+class GlassLight {
+    private val shader = RuntimeShader(LIGHT)
+    private val paint = Paint().apply { shader = this@GlassLight.shader }
+
+    fun draw(canvas: Canvas, left: Float, top: Float, right: Float, bottom: Float, corner: Float, density: Float, alpha: Float = 1f) {
+        if (right - left < 1f || bottom - top < 1f || !canvas.isHardwareAccelerated) return
+        shader.setFloatUniform("uR", left, top, right - left, bottom - top)
+        // The system can only cut its frost along a circle.
+        shader.setFloatUniform("uC", min(corner, min(right - left, bottom - top) / 2), 2f)
+        shader.setFloatUniform("uX", density)
+        shader.setFloatUniform("uL", LIGHT_X, LIGHT_Y)
+        shader.setFloatUniform("uA", alpha)
+        paint.shader = shader
+        canvas.drawRect(left, top, right, bottom, paint)
+    }
+
+    private companion object {
+        const val LIGHT =
+            """
+uniform float4 uR;
+uniform float2 uC;
+uniform float uX;
+uniform float2 uL;
+uniform float uA;
+""" + SHAPE + """
+half4 main(float2 q) {
+  float3 s = shape(q);
+  float within = 1.0 - smoothstep(-0.75, 0.75, s.x);
+  float deep = max(-s.x, 0.0) / uX;
+  float li = dot(s.yz, uL);
+  float lobe = li > 0.0 ? li : -0.7 * li;
+  float hair = 1.0 - smoothstep(0.35, 1.25, deep);
+  float sheen = 1.0 - smoothstep(0.0, 8.0, deep);
+  float a = hair * (0.12 + 0.58 * lobe * lobe) + sheen * sheen * (0.03 + 0.17 * lobe);
+  a += 0.05 * (1.0 - smoothstep(0.0, 0.9, (q.y - uR.y) / uR.w));
+  return half4(half(clamp(a, 0.0, 1.0) * within * uA));
+}
+"""
+    }
+}
+
+/** Where the light comes from: above, and a little from the left. */
+private const val LIGHT_X = -0.26f
+private const val LIGHT_Y = -0.966f
+
+/** How far a point is from the edge of the pane, below zero inside it, and which way the nearest edge faces. */
+private const val SHAPE =
+    """
+float3 shape(float2 p) {
+  float2 h = uR.zw * 0.5;
+  float2 c = p - uR.xy - h;
+  float2 side = float2(c.x < 0.0 ? -1.0 : 1.0, c.y < 0.0 ? -1.0 : 1.0);
+  float2 k = abs(c) - h + uC.x;
+  if (k.x > 0.0 && k.y > 0.0) {
+    float most = max(k.x, k.y);
+    float2 u = k / most;
+    float g = most * pow(pow(u.x, uC.y) + pow(u.y, uC.y), 1.0 / uC.y);
+    float2 slope = pow(k / g, float2(uC.y - 1.0));
+    float steep = max(length(slope), 0.001);
+    return float3((g - uC.x) / steep, side * slope / steep);
+  }
+  return float3(max(k.x, k.y) - uC.x, side * (k.x > k.y ? float2(1.0, 0.0) : float2(0.0, 1.0)));
+}
+"""
 
 /** What glass looks through here. Null where there is no sky of ours, and then panes are plain. */
 val LocalBackdrop = staticCompositionLocalOf<Backdrop?> { null }
