@@ -170,7 +170,8 @@ class GlassPane {
 
     /**
      * Draws a pane of [width] by [height] at the canvas's origin. [toScreen] is where that is on the screen, [glass] how thick
-     * it is from 0 to 1, and [press] where a finger rests and how firmly. False if there is nothing to see through.
+     * it is from 0 to 1, [press] where a finger rests and how firmly, and [fade] how far down the light from above reaches.
+     * False if there is nothing to see through.
      */
     fun draw(
         canvas: Canvas,
@@ -186,6 +187,7 @@ class GlassPane {
         pressX: Float = 0f,
         pressY: Float = 0f,
         press: Float = 0f,
+        fade: Float = 0.9f * height,
     ): Boolean {
         if (width < 1f || height < 1f) return false
         if (solid) {
@@ -198,7 +200,7 @@ class GlassPane {
         val pad = PAD * density
         val apart = kotlin.math.ceil(width + 2 * pad)
         val high = kotlin.math.ceil(height + 2 * pad)
-        val now = listOf(width, height, corner, tint, kind, glass, pressX, pressY, press)
+        val now = listOf(width, height, corner, tint, kind, glass, pressX, pressY, press, fade)
         node.setPosition(0, 0, (apart * 2).toInt(), high.toInt())
         behind.draw(node.beginRecording(), fromScreen, pad, apart, high)
         node.endRecording()
@@ -208,6 +210,7 @@ class GlassPane {
             val shade = if (pale || kind == GlassKind.CHOSEN || kind == GlassKind.SHEET) 1f else 0.8f
             val fill = ((0.02f + 0.28f * glass + if (pale) 0.3f else 0f) * kind.tint + kind.more).coerceAtMost(0.92f)
             shader.setFloatUniform("uApart", apart, high)
+            shader.setFloatUniform("uS", maxOf(fade, 1f))
             shader.setFloatUniform("uR", pad, pad, width, height)
             val (reach, square) = cornerOf(corner, width, height)
             shader.setFloatUniform("uC", reach, square)
@@ -248,6 +251,7 @@ uniform float uF;
 uniform float uX;
 uniform float uBend;
 uniform float uZoom;
+uniform float uS;
 uniform float2 uGuard;
 uniform float2 uL;
 uniform float3 uP;
@@ -305,7 +309,7 @@ half4 main(float2 q) {
   float bright = clamp(dot(c, EYE), 0.0, 1.0);
   float glare = uGuard.x > 0.5 ? 1.0 - smoothstep(0.15, 0.75, bright) : smoothstep(0.22, 0.8, bright);
   c = mix(c, uT.rgb, min(uT.a + uGuard.y * glare, 0.94));
-  c += 0.05 * (1.0 - smoothstep(0.0, 0.9, (q.y - uR.y) / max(uR.w, 1.0)));
+  c += 0.05 * (1.0 - smoothstep(0.0, uS, q.y - uR.y));
   float deep = max(-d, 0.0) / uX;
   float li = dot(g, uL);
   float lobe = li > 0.0 ? li : -0.7 * li;
@@ -418,6 +422,9 @@ fun Modifier.glass(
     below: Dp = 0.dp,
 ): Modifier = this then GlassElement(corner, tint, kind, thickness, plain, above, below)
 
+/** How far down the light reaches in a pane made of rows, in dp. */
+private const val FADE = 48f
+
 private data class GlassElement(
     val corner: Dp,
     val tint: Color,
@@ -502,7 +509,11 @@ private class GlassNode(var look: GlassElement) :
         }
         val drawn =
             behind != null &&
-                pane.draw(canvas, behind, whole, size.width, height, look.corner.toPx(), look.tint, look.kind, density, look.thickness)
+                pane.draw(
+                    canvas, behind, whole, size.width, height, look.corner.toPx(), look.tint, look.kind, density, look.thickness,
+                    // The light has to end within the first row, or every row of a group would begin with it again.
+                    fade = if (isPart) FADE * density else 0.9f * height,
+                )
         if (!drawn) {
             val round = min(look.corner.toPx(), min(size.width, height) / 2)
             drawRoundRect(look.plain, size = Size(size.width, height), cornerRadius = androidx.compose.ui.geometry.CornerRadius(round))
