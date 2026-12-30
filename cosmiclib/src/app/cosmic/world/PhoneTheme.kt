@@ -44,6 +44,14 @@ data class PhoneTheme(
         /** The id of a theme somebody asks the launcher for. */
         const val ASKED = "cosmic_theme_asked"
 
+        /** The apps somebody wants in the dock, as component keys with [DOCK_SEPARATOR] between them. [DOCK_KEPT] says that it may stay as it is. */
+        const val DOCK_ASKED = "cosmic_dock_asked"
+        const val DOCK_SEPARATOR = ";"
+        const val DOCK_KEPT = "kept"
+
+        /** How many apps the dock of every theme holds. */
+        const val DOCK_SIZE = 5
+
         /** Never fails: whatever is missing or damaged falls back to how the theme comes. */
         fun of(saved: String?): PhoneTheme {
             val parts = saved.orEmpty().split(";").mapNotNull { it.split("=", limit = 2).takeIf { p -> p.size == 2 }?.let { p -> p[0] to p[1] } }.toMap()
