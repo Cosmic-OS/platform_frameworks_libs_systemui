@@ -79,12 +79,22 @@ class Backdrop {
         if (!spot.contentEquals(was)) view.invalidate()
     }
 
-    /** Draws a sky of [width] by [height] onto [canvas] and keeps it. */
-    fun record(canvas: Canvas, from: View, width: Int, height: Int, density: Float, sky: (Canvas) -> Unit) {
+    /**
+     * Draws a sky of [width] by [height] onto [canvas] and keeps it. If it is only something that stands before a sky, such as
+     * a page full of pictures, [under] is that sky, and glass shows both.
+     */
+    fun record(canvas: Canvas, from: View, width: Int, height: Int, density: Float, under: Backdrop? = null, sky: (Canvas) -> Unit) {
         if (!canvas.isHardwareAccelerated || width <= 0 || height <= 0) return sky(canvas)
         from.getLocationOnScreen(place)
         sharp.setPosition(0, 0, width, height)
-        sky(sharp.beginRecording())
+        val kept = sharp.beginRecording()
+        if (under != null && under.isReady) {
+            kept.save()
+            kept.translate((under.place[0] - place[0]).toFloat(), (under.place[1] - place[1]).toFloat())
+            kept.drawRenderNode(under.sharp)
+            kept.restore()
+        }
+        sky(kept)
         sharp.endRecording()
         val w = (width / COARSE).roundToInt()
         val h = (height / COARSE).roundToInt()
@@ -393,16 +403,17 @@ float3 shape(float2 p) {
 /** What glass looks through here. Null where there is no sky of ours, and then panes are plain. */
 val LocalBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 
-/** Keeps what this draws for the glass in front of it. [moving] reads whatever makes the sky move. */
+/** Keeps what this draws for the glass in front of it, before the sky [under] it if there is one. [moving] reads whatever makes it move. */
 @Composable
-fun Modifier.keepFor(backdrop: Backdrop, view: View, moving: () -> Unit): Modifier =
+fun Modifier.keepFor(backdrop: Backdrop, view: View, under: Backdrop? = null, moving: () -> Unit): Modifier =
     this then
-        remember(backdrop, view) {
+        remember(backdrop, view, under) {
             // A layer of its own, so that glass in front of it can change without the sky being drawn again.
             Modifier.graphicsLayer().drawWithContent {
                 moving()
                 val scope = this
-                backdrop.record(drawContext.canvas.nativeCanvas, view, size.width.roundToInt(), size.height.roundToInt(), density) { canvas ->
+                under?.version
+                backdrop.record(drawContext.canvas.nativeCanvas, view, size.width.roundToInt(), size.height.roundToInt(), density, under) { canvas ->
                     draw(this, layoutDirection, ComposeCanvas(canvas), size) { scope.drawContent() }
                 }
             }
