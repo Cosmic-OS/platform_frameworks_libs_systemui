@@ -174,6 +174,8 @@ class StageState(
     val aside: () -> Float = { 0f },
     /** From 0 to 1 on the way through to the home screen. */
     val leave: () -> Float = { 0f },
+    /** From 0 to 1 as something else needs the place of the clock, such as the keys for a PIN. */
+    val away: () -> Float = { 0f },
     /** How far everything is moved on the always-on display, in pixels, to spare the screen. */
     val shift: () -> Offset = { Offset.Zero },
 )
@@ -406,8 +408,8 @@ private fun StageClock(look: LockLook, pictures: ScenePictures?, inks: ClockPain
         Modifier.fillMaxSize().graphicsLayer {
             val gone = state.leave()
             translationX = lean().x * look.clockSway * size.width * 0.02f + state.shift().x
-            translationY = -lean().y * look.clockSway * size.width * 0.02f + state.shift().y - gone * size.height * 0.06f
-            alpha = 1 - gone
+            translationY = -lean().y * look.clockSway * size.width * 0.02f + state.shift().y - (gone + state.away()) * size.height * 0.06f
+            alpha = (1 - gone) * (1 - (state.away() * 1.6f).coerceAtMost(1f))
             val far = 1 + 0.1f * gone
             scaleX = far
             scaleY = far
