@@ -21,6 +21,9 @@ import app.cosmic.world.PhoneTheme
 object PageLook {
     val CORNER = 26.dp
 
+    /** How far the planet in the corner reaches into a page, in dp. */
+    const val PLANET = 128f
+
     fun isNight(context: Context): Boolean =
         context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
 

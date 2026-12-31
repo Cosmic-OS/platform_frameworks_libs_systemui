@@ -378,7 +378,7 @@ class Dresser internal constructor(val activity: Activity, private val book: Pag
     }
 
     /** Asks [look] before every frame for as long as [view] is there. The frame is given up if it says no. */
-    private fun beforeFrames(view: View, look: () -> Boolean) {
+    fun beforeFrames(view: View, look: () -> Boolean) {
         val watch = ViewTreeObserver.OnPreDrawListener(look)
         if (view.isAttachedToWindow) view.viewTreeObserver.addOnPreDrawListener(watch)
         view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
@@ -583,11 +583,13 @@ class Dresser internal constructor(val activity: Activity, private val book: Pag
             row.setPaddingRelative(row.paddingStart, row.paddingTop, own, row.paddingBottom)
             row.setTag(R.id.cosmic_aside, null)
         }
+        // The app has seen to that itself.
+        if (row.getTag(R.id.cosmic_pane) != null) return
         val at = list.getChildAdapterPosition(row)
         if (at !in 0..3 || row.background != null || lists.values.any { it.list === list && it.hero != null }) return
         if (row !is ViewGroup || row.descendants.none { it is TextView && it.isVisible && it.text.length > LONG }) return
         fun move() {
-            val room = (PLANET * density).toInt()
+            val room = (PageLook.PLANET * density).toInt()
             if (row.paddingEnd >= room || row.getTag(R.id.cosmic_aside) != null) return
             row.setTag(R.id.cosmic_aside, row.paddingEnd)
             row.setPaddingRelative(row.paddingStart, row.paddingTop, room, row.paddingBottom)
@@ -654,9 +656,8 @@ class Dresser internal constructor(val activity: Activity, private val book: Pag
         /** How tall a window has to be in dp for a planet to have room. */
         const val TALL = 560
 
-        /** How many letters make more than a heading, and how far the planet in the corner reaches into a page in dp. */
+        /** How many letters make more than a heading. */
         const val LONG = 28
-        const val PLANET = 128f
 
         /** Text that begins this far down in dp is below the planet. */
         const val CLEAR = 72f
