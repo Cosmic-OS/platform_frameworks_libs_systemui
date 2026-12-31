@@ -36,7 +36,7 @@ float fbm(float3 p) {
  * One body in space: a gas giant, an ice moon, an eclipse, a knot of nebula, an earth or bare rock, with rings
  * if it has them. Drawn on nothing, so it can stand on any background and at any size.
  */
-internal const val GLOBE = NOISE + """
+private const val GLOBE_START = """
 uniform float2 uCentre;
 uniform float uRadius;
 uniform float uSpin;
@@ -51,6 +51,7 @@ uniform float3 uGlow;
 uniform float2 uRing;
 uniform float3 uRingColor;
 uniform float uFlare;
+uniform float3 uAir;
 
 float ringAt(float d) {
     if (uRing.y <= uRing.x || d < uRing.x || d > uRing.y) return 0.0;
@@ -86,6 +87,10 @@ half4 main(float2 frag) {
         float3 s = float3(q.x * cs + q.z * sn, q.y, -q.x * sn + q.z * cs);
         cover = clamp((1.0 - r) * uRadius + 0.5, 0.0, 1.0);
         float day = smoothstep(-0.16, 0.8, dot(n, L));
+"""
+
+/** Worlds that are worked out from noise. */
+private const val PAINTED = """
         if (uKind < 0.5) {
             float swirl = fbm(s * float3(2.6, 7.0, 2.6));
             float lat = s.y + 0.06 * (swirl - 0.5);
@@ -137,13 +142,18 @@ half4 main(float2 frag) {
             body *= 1.0 - 0.26 * smoothstep(0.68, 0.74, big) + 0.2 * hump((big - 0.665) / 0.022) - 0.2 * smoothstep(0.7, 0.76, small) + 0.14 * hump((small - 0.68) / 0.025);
             body *= 0.9 + 0.2 * noise(s * 44.0);
         }
+"""
+
+private const val GLOBE_END = """
         if (uRing.y > uRing.x && LR.y != 0.0) {
             float away = -q.y / LR.y;
             if (away > 0.0) body *= 1.0 - 0.6 * ringAt(length((q + LR * away).xz));
         }
-        if (uKind < 1.5 || uKind > 3.5) {
+        if ((uKind < 1.5 || uKind > 3.5) && uKind < 6.5) {
             body *= (0.5 + 0.5 * z) * mix(0.025, 1.12, day);
             body += uGlow * pow(1.0 - z, 3.0) * day * 0.85;
+            // By day there is air before what lies in the dark, as before the moon.
+            body += uAir * (1.0 - day);
             body += float3(1.0, 0.7, 0.34) * lights * (1.0 - day) * (1.0 - day) * z;
         }
     }
@@ -180,6 +190,11 @@ half4 main(float2 frag) {
             float corona = exp(-max(r - 1.0, 0.0) * (6.2 - 5.4 * rays) / uFlare) * smoothstep(0.985, 1.004, r);
             col += uGlow * corona * 0.95 + uC * pow(corona, 5.0) * 0.8;
             a = max(a, corona * 0.9);
+        } else if (uKind > 6.5) {
+            float far = r - 1.0;
+            float blaze = (exp(-far * 14.0) * 0.8 + exp(-far * 3.6) * 0.34) * smoothstep(0.985, 1.0, r) * smoothstep(1.6, 0.6, far);
+            col += uGlow * blaze * (1.0 - a);
+            a = max(a, blaze * 0.7);
         } else if (uKind < 1.5 || uKind > 3.5) {
             float halo = exp(-(r - 1.0) * 15.0) * smoothstep(-0.35, 0.7, dot(float3(dir, 0.0), L)) * smoothstep(0.985, 1.0, r);
             col += uGlow * halo * 0.6 * (1.0 - a);
@@ -202,91 +217,62 @@ half4 main(float2 frag) {
 """
 
 /** From inside a ring nebula: a soft shell of gas around [uCentre], drifting. Opaque. */
-internal const val NEBULA = NOISE + """
-uniform float2 uSize;
-uniform float2 uCentre;
-uniform float uScale;
-uniform float uTime;
-uniform float3 uBase;
-uniform float3 uInner;
-uniform float3 uShell;
-uniform float3 uOuter;
-uniform float uStrength;
+/** Worlds with the ground of a real one: how bright it is, how high it lies, and what else there is. Their colours are the globe's. */
+private const val MAP = """
+uniform shader uMap;
+uniform float2 uMapSize;
 
-half4 main(float2 frag) {
-    float2 p = (frag - uCentre) / uScale;
-    float3 at = float3(p * 1.5, uTime * 0.035);
-    float warp = fbm(at);
-    float gas = fbm(float3(p * 2.3 + (warp - 0.5) * 1.9, uTime * 0.05 + 4.0));
-    float fine = fbm(float3(p * 6.5 + warp * 2.0, 8.0));
-    float d = length(p * float2(1.0, 0.8)) + (gas - 0.5) * 0.5;
-    float shell = hump((d - 0.94) / 0.24) * (0.55 + 0.75 * fine);
-    float inner = (1.0 - smoothstep(0.1, 1.0, d)) * (0.35 + 0.65 * gas);
-    float outer = smoothstep(0.9, 1.5, d) * (1.0 - smoothstep(1.5, 3.4, d)) * smoothstep(0.4, 0.72, warp * 0.6 + fine * 0.4);
-    float3 col = uBase;
-    col = mix(col, uInner, clamp(inner * 0.72 * uStrength, 0.0, 1.0));
-    col = mix(col, uOuter, clamp(outer * 0.75 * uStrength, 0.0, 1.0));
-    col = mix(col, uShell, clamp(shell * 0.72 * uStrength, 0.0, 1.0));
-    float dust = smoothstep(0.52, 0.74, fbm(float3(p * 2.9 + 17.0, 2.0)));
-    col = mix(col, uBase, dust * 0.5);
-    return half4(half3(col), 1.0);
+float3 mapAt(float2 uv) {
+    return float3(uMap.eval(float2(uv.x, clamp(uv.y, 0.5, uMapSize.y - 0.5))).rgb);
 }
 """
 
-/**
- * A ring nebula with the star that made it in the middle: gas streams away from it in strands, pale where it begins and
- * darker further out, and what is inside glows. Opaque.
- */
-internal const val RING = NOISE + """
-uniform float2 uSize;
-uniform float2 uCentre;
-uniform float uScale;
-uniform float uTime;
-uniform float3 uBase;
-uniform float3 uInner;
-uniform float3 uShell;
-uniform float3 uOuter;
-
-// Strands: the middle of a noise drawn as a bright line, large ones with smaller ones on them.
-float strands(float3 p) {
-    float v = 0.0;
-    float a = 0.55;
-    for (int i = 0; i < 4; i++) {
-        float n = 1.0 - abs(2.0 * noise(p) - 1.0);
-        v += a * n * n;
-        p = p * 2.07 + float3(3.1, 7.7, 1.3);
-        a *= 0.5;
-    }
-    return v;
-}
-
-half4 main(float2 frag) {
-    float2 p = (frag - uCentre) / uScale * float2(1.0, 0.82);
-    float slow = uTime * 0.012;
-    float2 bend = float2(fbm(float3(p * 1.1, slow)), fbm(float3(p * 1.1 + 9.0, slow + 5.0))) - 0.47;
-    float2 q = p + bend * 0.75;
-    float r = max(length(q), 0.02);
-    float2 u = q / r;
-    // Gas streams away from the star in the middle, so its strands are long outwards and thin across.
-    float stream = strands(float3(u * 3.4 + bend * 1.6, log(r) * 1.3 - slow));
-    float veil = strands(float3(q * 1.5 + bend, slow + 2.0));
-    float d = r + (stream - 0.45) * 0.34;
-    float3 pale = mix(uShell, float3(1.0, 0.89, 0.70), 0.66);
-    float heart = 1.0 - smoothstep(0.62, 1.02, d);
-    float rim = hump((d - 0.98) / 0.17);
-    float shell = hump((d - 1.24) / 0.27);
-    float far = smoothstep(1.15, 1.45, d) * (1.0 - smoothstep(1.5, 2.5, d));
-    float3 col = uBase;
-    col = mix(col, uOuter, far * smoothstep(0.35, 0.8, stream) * 0.45);
-    col = mix(col, uShell * 0.72, clamp(far * (0.12 + 0.9 * stream * stream), 0.0, 1.0) * 0.75);
-    col = mix(col, uShell * float3(1.0, 0.88, 0.92), clamp(shell * (0.18 + 0.95 * stream), 0.0, 1.0) * 0.85);
-    col = mix(col, uInner, clamp(heart * (0.26 + 0.30 * smoothstep(0.0, 0.9, r) + 0.42 * veil), 0.0, 1.0));
-    col = mix(col, pale, clamp(rim * (0.14 + 1.05 * stream), 0.0, 1.0) * 0.86);
-    float dust = smoothstep(0.50, 0.72, fbm(float3(q * 2.4 + 17.0, 2.0)));
-    col = mix(col, uBase, dust * 0.45 * smoothstep(0.4, 1.0, d));
-    return half4(half3(col), 1.0);
-}
+private const val MAPPED = """
+        float2 uv = float2(atan(s.x, s.z) / 6.2831853 + 0.5, asin(clamp(s.y, -1.0, 1.0)) / 3.14159265 + 0.5) * uMapSize;
+        float3 m = mapAt(uv);
+        if (uKind > 0.5 && uKind < 6.5) {
+            // What is high catches the light, and what lies behind it does not.
+            float across = max(length(s.xz), 0.15);
+            float e = max(uMapSize.x / (6.2831853 * uRadius), 1.0);
+            float2 rise = float2(mapAt(uv + float2(e, 0.0)).g - mapAt(uv - float2(e, 0.0)).g, mapAt(uv + float2(0.0, e)).g - mapAt(uv - float2(0.0, e)).g);
+            rise *= uMapSize.x / (12.566371 * e) * float2(1.0 / across, 1.0);
+            float high = uKind < 1.5 ? -0.0035 : (uKind < 4.5 ? 0.016 : 0.03);
+            float3 east = float3(s.z, 0.0, -s.x) / across;
+            float3 south = float3(-s.y * s.x, across * across, -s.y * s.z) / across;
+            float3 face = normalize(s - high * (rise.x * east + rise.y * south));
+            day = smoothstep(-0.16, 0.8, dot(face, float3(LR.x * cs + LR.z * sn, LR.y, -LR.x * sn + LR.z * cs)));
+        }
+        // Seen from near there is more than the map holds.
+        float grain = uMap.eval(uv * 3.0 + 11.0).b;
+        if (uKind < 0.5) {
+            float t = clamp(m.r + (grain - 0.5) * 0.12, 0.0, 1.0);
+            body = mix(uB * 0.92, uA, smoothstep(0.02, 0.5, t));
+            body = mix(body, uC, 0.95 * smoothstep(0.46, 1.0, t));
+        } else if (uKind < 1.5) {
+            body = mix(uB, uA, smoothstep(0.1, 0.75, m.r)) * (0.93 + 0.12 * grain);
+            body = mix(body, uC, clamp(m.g * 0.82, 0.0, 0.85));
+        } else if (uKind < 4.5) {
+            float ground = smoothstep(0.55, 0.575, m.b);
+            float3 soil = mix(uB, float3(0.62, 0.51, 0.35), smoothstep(0.35, 0.75, grain * 0.6 + abs(s.y) * 0.3 + 0.1));
+            body = mix(uA * (0.7 + 0.6 * smoothstep(0.4, 0.55, m.b)), soil, ground);
+            float veil = clamp(m.r * 1.15, 0.0, 1.0);
+            body = mix(body, uC, 0.95 * veil);
+            lights = ground * (1.0 - 0.8 * veil) * smoothstep(0.42, 0.66, noise(s * 9.0 + 4.0)) * (smoothstep(0.62, 0.86, noise(s * 58.0)) + 0.5 * smoothstep(0.66, 0.9, noise(s * 117.0)));
+        } else if (uKind < 5.5) {
+            body = mix(uB, uA, smoothstep(0.12, 0.42, m.r));
+            body = mix(body, uC, 0.75 * smoothstep(0.42, 0.85, m.r)) * (0.82 + 0.36 * grain);
+        } else {
+            // A sun: threads that glow, pools that are cooler, and a rim that is seen through more of it.
+            float heat = m.r * (0.8 + 0.4 * grain);
+            body = mix(uGlow * float3(0.16, 0.10, 0.09), uGlow * float3(1.0, 0.72, 0.62), smoothstep(0.1, 0.62, heat));
+            body = mix(body, uC, clamp(smoothstep(0.55, 1.0, heat) * 0.7 + m.g * 0.85, 0.0, 1.0));
+            body += uGlow * (0.10 + 0.85 * pow(1.0 - z, 2.0));
+            day = 1.0;
+        }
 """
+
+internal const val GLOBE = NOISE + GLOBE_START + PAINTED + GLOBE_END
+internal const val MAPPED_GLOBE = NOISE + MAP + GLOBE_START + MAPPED + GLOBE_END
 
 /** A black hole: a dark disc, the glowing disc of gas round it, and the far side of that gas bent up over the top. */
 internal const val HOLE = NOISE + """
@@ -333,52 +319,5 @@ half4 main(float2 frag) {
     col = clamp(col, 0.0, 1.0);
     float a = max(1.0 - outside, max(col.r, max(col.g, col.b)));
     return half4(half3(col), half(clamp(a, 0.0, 1.0)));
-}
-"""
-
-/** A red desert in layers. Each layer is a day; [uDig] counts the days already pulled down. Opaque. Lengths are parts of the width. */
-internal const val DUNES = NOISE + """
-uniform float2 uSize;
-uniform float uDig;
-uniform float uDay;
-uniform float uPage;
-uniform float uZoom;
-uniform float uTime;
-uniform float3 uTint;
-
-float crest(float j) {
-    float back = 1.54 - 0.475 * (1.0 - exp(-0.47 * max(j, 0.0))) * (1.0 - 0.75 * clamp(uPage, 0.0, 1.0));
-    return back + max(-j, 0.0) * 0.8 + 0.16 * clamp(uPage, 0.0, 1.0);
-}
-half4 main(float2 frag) {
-    float2 p = frag / uSize.x;
-    p = (p - float2(0.5, 1.08)) / uZoom + float2(0.5, 1.08);
-    float t = clamp(p.y / 1.2, 0.0, 1.0);
-    float3 col = mix(mix(float3(0.05, 0.035, 0.06), float3(0.3, 0.16, 0.16), t * t), mix(float3(0.5, 0.33, 0.25), float3(0.88, 0.69, 0.5), t), uDay);
-    // On Mars the glow round a low sun is blue.
-    float2 sun = p - float2(0.74, 0.98 - 0.42 * uDay);
-    float s = length(sun);
-    col = mix(col, float3(0.5, 0.68, 0.86), 0.62 * exp(-s * 4.2) * (0.35 + 0.65 * uDay));
-    col += float3(0.95, 0.97, 1.0) * smoothstep(0.034, 0.028, s) * smoothstep(0.02, 0.2, uDay);
-    float3 haze = mix(float3(0.36, 0.19, 0.17), float3(0.8, 0.53, 0.37), uDay);
-    float3 land = mix(float3(0.17, 0.065, 0.055), float3(0.47, 0.17, 0.1), uDay);
-    for (int i = 5; i >= 0; i--) {
-        float k = float(i);
-        float j = k - uDig;
-        if (j > -1.3) {
-            float x = p.x + uPage * 0.12 / (1.0 + max(j, 0.0));
-            float grow = 1.0 / (1.0 + 0.28 * max(j, 0.0));
-            float hill = noise(float3(x * 1.7 / grow + k * 9.7, k * 3.1, 0.5)) * 0.72 + noise(float3(x * 4.9 / grow + k * 4.3, k, 2.0)) * 0.22 + noise(float3(x * 17.0, k, 5.0)) * 0.035;
-            float y = p.y - crest(j) - (0.5 - hill) * 0.15 * grow;
-            float on = smoothstep(0.0, 0.0035, y);
-            float3 c = mix(land, haze, clamp(1.0 - exp(-0.55 * max(j, 0.0)), 0.0, 0.9));
-            float ripple = noise(float3(x * 7.0, (y - 0.05 * noise(float3(x * 5.0, 1.0, k))) * 85.0 * (0.4 + grow), k));
-            c *= 0.86 + 0.3 * ripple * (1.0 - smoothstep(0.0, 0.5, y));
-            c += uTint * hump(y / 0.012) * (0.19 + 0.11 * uDay);
-            c *= 1.0 - 0.5 * smoothstep(0.02, 0.62, y);
-            col = mix(col, c, on);
-        }
-    }
-    return half4(half3(clamp(col, 0.0, 1.0)), 1.0);
 }
 """

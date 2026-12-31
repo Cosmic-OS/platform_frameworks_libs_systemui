@@ -3,7 +3,6 @@ package app.cosmic.pages
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.RenderNode
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewTreeObserver
@@ -17,12 +16,23 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import app.cosmic.core.Globe
 import app.cosmic.glass.Backdrop
+import app.cosmic.sky.Scenery
 import app.cosmic.sky.globe
 import app.cosmic.world.Hero
 import app.cosmic.world.PhoneTheme
+import app.cosmic.world.airOf
 import app.cosmic.world.drawAwayGas
 import app.cosmic.world.drawAwayWorld
 import java.time.LocalTime
+
+/** Draws this again when a picture arrives that it has had to do without. To be called once, before it is attached. */
+fun View.followScenery() {
+    val again = { invalidate() }
+    addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(view: View) = Scenery.listen(again)
+        override fun onViewDetachedFromWindow(view: View) = Scenery.ignore(again)
+    })
+}
 
 /** The sky of the theme the phone wears, behind a page. What it draws is kept for the glass in front of it. */
 class SkyView(context: Context) : View(context) {
@@ -44,7 +54,6 @@ class SkyView(context: Context) : View(context) {
     private var rising: ValueAnimator? = null
 
     private val hour get() = LocalTime.now().run { hour + minute / 60f }
-    private val gas = RenderNode("CosmicPageGas").apply { setUseCompositingLayer(true, null) }
     private val scope = CanvasDrawScope()
     private var openedAt = SystemClock.uptimeMillis()
     private var drawnAt = 0L
@@ -57,6 +66,7 @@ class SkyView(context: Context) : View(context) {
     init {
         id = R.id.cosmic_sky
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        followScenery()
     }
 
     /** Goes over to [next]. */
@@ -110,9 +120,7 @@ class SkyView(context: Context) : View(context) {
         val at = if (wide == 1f) hero else Hero(hero.x, hero.y, hero.radius * wide)
         val hour = hour
         backdrop.record(canvas, this, width, height, resources.displayMetrics.density) { sky ->
-            if (sky.isHardwareAccelerated) drawGas(sky, hour) else draw(sky) { drawAwayGas(theme, time, hour) }
-            // The desert is so bright by day that pale text would be lost on it.
-            if (theme.world.dunes) sky.drawColor(VEIL)
+            draw(sky) { drawAwayGas(theme, time, hour) }
             val planet = planet
             draw(sky) { drawAwayWorld(theme, time, hour, hero = at, planet = planet == null) }
             if (planet != null) draw(sky) { drawPlanet(planet, wide) }
@@ -126,23 +134,7 @@ class SkyView(context: Context) : View(context) {
         val far = if (planet.ring != null) 0.66f else 1f
         val radius = size.width * PAGE.radius * wide * far * (0.6f + 0.4f * risen)
         val centre = Offset(size.width * (if (layoutDirection == LayoutDirection.Rtl) 1 - PAGE.x else PAGE.x), size.height * PAGE.y + (1 - risen) * radius * 0.7f)
-        globe(planet, centre, radius, alpha = risen, spin = time * 0.14f + 1.2f)
-    }
-
-    /** The cloud has no edges, so a third of the pixels will do. */
-    private fun drawGas(sky: Canvas, hour: Float) {
-        val detail = if (theme.world.dunes) 0.75f else 0.34f
-        val w = (width * detail).toInt().coerceAtLeast(1)
-        val h = (height * detail).toInt().coerceAtLeast(1)
-        gas.setPosition(0, 0, w, h)
-        val small = gas.beginRecording()
-        small.scale(w / width.toFloat(), h / height.toFloat())
-        draw(small) { drawAwayGas(theme, time, hour) }
-        gas.endRecording()
-        sky.save()
-        sky.scale(width / w.toFloat(), height / h.toFloat())
-        sky.drawRenderNode(gas)
-        sky.restore()
+        globe(planet, centre, radius, alpha = risen, spin = time * 0.14f + 1.2f, air = airOf(theme))
     }
 
     private fun draw(canvas: Canvas, what: DrawScope.() -> Unit) =
@@ -157,12 +149,10 @@ class SkyView(context: Context) : View(context) {
         super.onDetachedFromWindow()
         viewTreeObserver.removeOnPreDrawListener(moves)
         backdrop.forget()
-        gas.discardDisplayList()
     }
 
     companion object {
         private const val FRAME = 32L
-        private const val VEIL = 0x4A2A1613
         private const val MOVES_FOR = 30_000L
 
         /** One clock for all pages, so that the sky goes on from one to the next. */

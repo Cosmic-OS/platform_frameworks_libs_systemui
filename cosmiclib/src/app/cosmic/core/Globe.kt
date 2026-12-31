@@ -17,7 +17,7 @@ class Globe(
     /** Null is from the upper left. */
     val light: Light? = null,
 ) {
-    enum class Kind { BANDS, ICE, ECLIPSE, NEBULA, EARTH, ROCK, HOLE }
+    enum class Kind { BANDS, ICE, ECLIPSE, NEBULA, EARTH, ROCK, HOLE, SUN }
 
     /** From [inner] to [outer] times the globe's radius. */
     class Ring(val inner: Float, val outer: Float, val color: Color)

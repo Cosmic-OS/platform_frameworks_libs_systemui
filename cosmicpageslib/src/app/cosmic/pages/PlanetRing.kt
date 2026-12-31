@@ -70,6 +70,7 @@ class PlanetRing(context: Context, private val planets: List<Globe>, private val
     })
 
     init {
+        followScenery()
         isFocusable = true
         say()
     }

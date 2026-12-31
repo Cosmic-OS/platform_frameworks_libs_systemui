@@ -47,6 +47,7 @@ class GlobeView(context: Context) : View(context) {
 
     init {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        followScenery()
     }
 
     override fun onVisibilityAggregated(isVisible: Boolean) {
@@ -108,6 +109,7 @@ class PageHero(context: Context, private var theme: PhoneTheme, private val plan
 
     init {
         id = R.id.cosmic_hero
+        followScenery()
         paint()
         write()
         if (ValueAnimator.areAnimatorsEnabled() && theme.motion.pace > 0) {

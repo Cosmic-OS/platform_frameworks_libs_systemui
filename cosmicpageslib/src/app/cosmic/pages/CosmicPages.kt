@@ -15,6 +15,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.fragment.app.FragmentManager
 import app.cosmic.core.Globe
 import app.cosmic.world.PhoneTheme
+import app.cosmic.world.fetchAwaySky
 import java.util.WeakHashMap
 import java.util.concurrent.Executors
 
@@ -56,6 +57,8 @@ object CosmicPages {
 
     @JvmStatic
     fun install(app: Application, book: PageBook) {
+        // The pictures of the sky are on their way before the first page is.
+        runCatching { fetchAwaySky(PhoneTheme.read(app.contentResolver)) }
         app.registerActivityLifecycleCallbacks(Watcher(book))
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) = dressers.values.toList().forEach(Dresser::follow)
