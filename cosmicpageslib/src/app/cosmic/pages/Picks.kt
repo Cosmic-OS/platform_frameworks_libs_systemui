@@ -29,6 +29,7 @@ import app.cosmic.world.Tint
 import app.cosmic.world.World
 import app.cosmic.world.Worlds
 import app.cosmic.world.wornWith
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 /** A setting with everything there is to pick in sight. */
 abstract class PicksPreference(context: Context, attrs: AttributeSet?) : Preference(context, attrs) {
@@ -237,5 +238,23 @@ class ColourPreference @JvmOverloads constructor(context: Context, attrs: Attrib
         super.onDetached()
         dialog?.dismiss()
         dialog = null
+    }
+}
+
+/** Makes Material's dialogs of the glass of the system's. They bring a background of their own, which no style can change. */
+class GlassDialogBuilder(context: Context) : MaterialAlertDialogBuilder(context) {
+    init {
+        ColourDialog.glass(context)?.let {
+            setBackground(it)
+            // The glass has room round it already.
+            val side = (SIDE * context.resources.displayMetrics.density).toInt()
+            setBackgroundInsetStart(side)
+            setBackgroundInsetEnd(side)
+        }
+    }
+
+    private companion object {
+        /** In dp. */
+        const val SIDE = 8
     }
 }
