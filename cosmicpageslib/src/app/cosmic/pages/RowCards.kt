@@ -20,8 +20,8 @@ interface Rows {
     fun textOf(row: View): View? = null
 }
 
-/** Draws a [RowPanes] behind the rows of a [list]. */
-class RowCards(list: RecyclerView, dresser: Dresser, private val rows: Rows, edge: Int = 0) : RecyclerView.ItemDecoration() {
+/** Draws a [RowPanes] behind the rows of a [list], which keep [side] dp from its sides so that the shadow of a card has room. */
+class RowCards @JvmOverloads constructor(list: RecyclerView, dresser: Dresser, private val rows: Rows, edge: Int = 0, private val side: Int = 0) : RecyclerView.ItemDecoration() {
     private val panes = RowPanes(list, dresser, rows, edge, -AROUND)
 
     init {
@@ -30,6 +30,8 @@ class RowCards(list: RecyclerView, dresser: Dresser, private val rows: Rows, edg
 
     override fun getItemOffsets(out: Rect, view: View, parent: RecyclerView, state: RecyclerView.State) {
         out.setEmpty()
+        out.left = (side * parent.resources.displayMetrics.density).toInt()
+        out.right = out.left
         // A row with a heading of its own has room above its card already.
         if (rows.cardOf(view) !== view) return
         val at = parent.getChildAdapterPosition(view)
