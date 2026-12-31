@@ -90,6 +90,18 @@ class ClockPainter(private val context: Context) {
         return box
     }
 
+    private class Fit(val clock: Clock, val digits: Int, val width: Float, val height: Float, val found: Clock)
+
+    private var fit: Fit? = null
+
+    /** What [find] makes of the clock, which is only asked again when the clock or the screen is another one. */
+    fun fits(clock: Clock, moment: Moment, width: Float, height: Float, find: (Clock, Moment, Float, Float, (Clock) -> RectF) -> Clock): Clock {
+        fit?.let { if (it.clock == clock && it.digits == moment.hours.length && it.width == width && it.height == height) return it.found }
+        val found = find(clock, moment, width, height) { bounds(it, moment, width, height) }
+        fit = Fit(clock, moment.hours.length, width, height, found)
+        return found
+    }
+
     /**
      * [thin] goes from 0, as the clock was made, to 1, the hairlines of the always-on display. [glass] is painted inside
      * numerals of glass. [turned] is how far a digit has changed from [before] to [moment].

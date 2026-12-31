@@ -163,7 +163,12 @@ class AodPainter(private val context: Context) {
         canvas.drawLine(box.left, under, box.left + box.width() * (hours * 60 + minute) / 1440f, under, paint)
         if (aod.date) {
             letters(13f * unit, colour, alpha * 0.85f, Paint.Align.LEFT, look.caps)
-            canvas.drawText(Moment.dateOf(look.date, look.caps, now), box.left, box.top - 18 * unit, text)
+            val day = Moment.dateOf(look.date, look.caps, now)
+            // The marks of the dial begin beside the clock.
+            val room = x - r - 14 * unit - box.left
+            val wide = text.measureText(day)
+            if (wide > room) text.textSize *= room / wide
+            canvas.drawText(day, box.left, box.top - 18 * unit, text)
         }
         return y + r * 0.72f
     }

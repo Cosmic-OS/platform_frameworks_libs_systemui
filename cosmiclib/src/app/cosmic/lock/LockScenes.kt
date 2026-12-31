@@ -70,7 +70,7 @@ object LockScenes {
         LockScene(
             "astronaut", R.string.cosmic_scene_astronaut, "launchpad", c(0xF4F6FA), c(0x8FB4E8), LockScene.Life.FLOAT,
             LockLook(
-                clock = Clock(lines = Lines.TWO, size = 0.5f, tall = 1.05f, weight = 0.3f, gap = 0.3f, lead = 0.2f, y = 0.35f, hours = argb(0xF4F6FA), minutes = argb(0x9DB8DE), dateSize = 0.2f, dateGap = 0.45f),
+                clock = Clock(lines = Lines.TWO, size = 0.45f, tall = 1.05f, weight = 0.3f, gap = 0.3f, lead = 0.18f, y = 0.325f, hours = argb(0xF4F6FA), minutes = argb(0x9DB8DE), dateSize = 0.2f, dateGap = 0.45f),
                 dust = Dust.NONE,
             ),
         ),

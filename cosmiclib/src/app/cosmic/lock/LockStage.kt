@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
+import android.graphics.RectF
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.net.Uri
@@ -19,6 +20,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -38,6 +40,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -65,6 +68,7 @@ import java.util.Calendar
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
@@ -205,6 +209,7 @@ fun LockStage(
             }
             if (worn.dye > 0.01f) Canvas(Modifier.fillMaxSize()) { drawRect(theme.accent, alpha = worn.dye, blendMode = BlendMode.Color) }
         }
+        val frontShade = { 1 - shade(state.doze()) * (1 - worn.dim * 0.8f * (1 - state.doze())) }
         val near = @Composable {
             val front = picture?.front
             if (front != null) {
@@ -227,22 +232,31 @@ fun LockStage(
                         }
                         translationX = x
                         translationY = y
-                        alpha = shade(state.doze()) * (1 - gone)
+                        alpha = 1 - gone
+                        // It goes dark but never clear: what is behind it was only made up.
+                        if (frontShade() > 0.01f || worn.dye > 0.01f) compositingStrategy = CompositingStrategy.Offscreen
                     },
                 ) {
                     Living(front, if (scene?.life == LockScene.Life.BOIL) LockScene.Life.BOIL else LockScene.Life.STILL) { time }
-                    if (worn.dim > 0.01f || worn.dye > 0.01f) {
-                        Canvas(Modifier.fillMaxSize()) {
-                            if (worn.dim > 0.01f) cover(front, Color.Black.copy(alpha = worn.dim * 0.8f * (1 - state.doze())))
-                            if (worn.dye > 0.01f) cover(front, theme.accent.copy(alpha = worn.dye), BlendMode.Color)
-                        }
+                    Canvas(Modifier.fillMaxSize()) {
+                        if (worn.dye > 0.01f) cover(front, theme.accent.copy(alpha = worn.dye), BlendMode.Color)
+                        val dark = frontShade()
+                        if (dark > 0.01f) drawRect(Color.Black, alpha = dark, blendMode = BlendMode.SrcAtop)
                     }
                 }
             }
         }
         if (!worn.depth) near()
         StageClock(worn, picture, inks, state, { lean }, news, tick)
-        if (worn.depth) near()
+        if (worn.depth) {
+            near()
+            // On the always-on display the time has to be read, so it shines through what stands in front of it.
+            val isDark by remember(state) { derivedStateOf { state.doze() > 0.05f } }
+            if (isDark && picture?.front != null) {
+                val much = if (worn.aod.style == Style.SAME) 0.45f else 1f
+                Box(Modifier.fillMaxSize().graphicsLayer { alpha = much * state.doze() * state.doze() }) { StageClock(worn, picture, inks, state, { lean }, news, tick) }
+            }
+        }
         if (worn.dust != Dust.NONE && pace > 0f) {
             Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = (1 - state.doze()) * (1 - state.leave()) }) { dust(worn.dust, time, inks.accent, lean, worn.sway) }
         }
@@ -383,7 +397,7 @@ private fun StageClock(look: LockLook, pictures: ScenePictures?, inks: ClockPain
             fit.postTranslate((size.width - pictures.far.width * scale) / 2 + size.width * 0.03f, (size.height - pictures.far.height * scale) / 2 + size.width * 0.05f)
             glass.setLocalMatrix(fit)
         }
-        val worn = asideClock(clock, aside, size)
+        val worn = if (aside > 0f) asideClock(clock, aside, size, painter.fits(clock, shown, size.width, size.height, ::rested)) else clock
         drawIntoCanvas { canvas ->
             val ink = if (dark > 0f && isSame && look.aod.colour != LockLook.LIGHT) inks.copy(light = inks.of(look.aod.colour)) else inks
             val own = if (isSame) 1 - dark * (1 - look.aod.light) else 1 - (dark * 2f).coerceAtMost(1f)
@@ -395,20 +409,34 @@ private fun StageClock(look: LockLook, pictures: ScenePictures?, inks: ClockPain
 }
 
 /** The clock on its way to the top, where it is small and leaves the room below to notifications. */
-private fun asideClock(clock: LockLook.Clock, aside: Float, size: Size): LockLook.Clock {
-    if (aside <= 0f) return clock
+private fun asideClock(clock: LockLook.Clock, aside: Float, size: Size, rest: LockLook.Clock): LockLook.Clock {
     fun to(from: Float, end: Float) = from + (end - from) * aside
-    val height = size.height / size.width
     return clock.copy(
-        size = to(clock.size, ASIDE_SIZE * if (clock.lines == LockLook.Lines.ONE) 1f else 0.6f), x = to(clock.x, 0.5f), y = to(clock.y, ASIDE_MIDDLE / height),
-        tall = to(clock.tall, clock.tall.coerceAtMost(1f)), turn = to(clock.turn, 0f), tilt = to(clock.tilt, 0f), pan = to(clock.pan, 0f), fade = to(clock.fade, 0f),
-        dateGap = to(clock.dateGap, 0.25f),
+        size = to(clock.size, rest.size), x = to(clock.x, rest.x), y = to(clock.y, rest.y), tall = to(clock.tall, rest.tall),
+        turn = to(clock.turn, 0f), tilt = to(clock.tilt, 0f), pan = to(clock.pan, 0f), fade = to(clock.fade, 0f), dateGap = to(clock.dateGap, rest.dateGap),
     )
 }
 
-/** How wide the clock is beside notifications, and where its middle is, both in widths of the screen. */
-private const val ASIDE_SIZE = 0.34f
-private const val ASIDE_MIDDLE = 0.44f
+/** The clock at the top. It gets as large as its place allows: tall numerals and two lines fill it sooner than wide ones. */
+private fun rested(clock: LockLook.Clock, moment: Moment, width: Float, height: Float, bounds: (LockLook.Clock) -> RectF): LockLook.Clock {
+    // On a wide screen the clock is as large as on a phone of that height.
+    val wide = min(width, height * 0.52f)
+    val from = ASIDE_TOP * wide
+    val to = ASIDE_BOTTOM * wide
+    var rest = clock.copy(size = ASIDE_SIZE, x = 0.5f, y = 0.3f, tall = clock.tall.coerceAtMost(1f), dateGap = 0.25f)
+    // The date keeps its size, so once is not exactly enough.
+    repeat(3) {
+        val high = bounds(rest).height()
+        if (high > to - from) rest = rest.copy(size = rest.size * (to - from) / high)
+    }
+    val box = bounds(rest)
+    return rest.copy(y = rest.y + ((from + to) / 2 - box.centerY()) / height)
+}
+
+/** How wide the clock may be above notifications, and between what heights it and its date are, all in widths of the screen. */
+private const val ASIDE_SIZE = 0.36f
+private const val ASIDE_TOP = 0.16f
+private const val ASIDE_BOTTOM = 0.59f
 
 /** How much room the clock takes at the top while notifications are below it, in widths of the screen. */
 const val ASIDE_ROOM = 0.66f
