@@ -233,6 +233,61 @@ half4 main(float2 frag) {
 }
 """
 
+/**
+ * A ring nebula with the star that made it in the middle: gas streams away from it in strands, pale where it begins and
+ * darker further out, and what is inside glows. Opaque.
+ */
+internal const val RING = NOISE + """
+uniform float2 uSize;
+uniform float2 uCentre;
+uniform float uScale;
+uniform float uTime;
+uniform float3 uBase;
+uniform float3 uInner;
+uniform float3 uShell;
+uniform float3 uOuter;
+
+// Strands: the middle of a noise drawn as a bright line, large ones with smaller ones on them.
+float strands(float3 p) {
+    float v = 0.0;
+    float a = 0.55;
+    for (int i = 0; i < 4; i++) {
+        float n = 1.0 - abs(2.0 * noise(p) - 1.0);
+        v += a * n * n;
+        p = p * 2.07 + float3(3.1, 7.7, 1.3);
+        a *= 0.5;
+    }
+    return v;
+}
+
+half4 main(float2 frag) {
+    float2 p = (frag - uCentre) / uScale * float2(1.0, 0.82);
+    float slow = uTime * 0.012;
+    float2 bend = float2(fbm(float3(p * 1.1, slow)), fbm(float3(p * 1.1 + 9.0, slow + 5.0))) - 0.47;
+    float2 q = p + bend * 0.75;
+    float r = max(length(q), 0.02);
+    float2 u = q / r;
+    // Gas streams away from the star in the middle, so its strands are long outwards and thin across.
+    float stream = strands(float3(u * 3.4 + bend * 1.6, log(r) * 1.3 - slow));
+    float veil = strands(float3(q * 1.5 + bend, slow + 2.0));
+    float d = r + (stream - 0.45) * 0.34;
+    float3 pale = mix(uShell, float3(1.0, 0.89, 0.70), 0.66);
+    float heart = 1.0 - smoothstep(0.62, 1.02, d);
+    float rim = hump((d - 0.98) / 0.17);
+    float shell = hump((d - 1.24) / 0.27);
+    float far = smoothstep(1.15, 1.45, d) * (1.0 - smoothstep(1.5, 2.5, d));
+    float3 col = uBase;
+    col = mix(col, uOuter, far * smoothstep(0.35, 0.8, stream) * 0.45);
+    col = mix(col, uShell * 0.72, clamp(far * (0.12 + 0.9 * stream * stream), 0.0, 1.0) * 0.75);
+    col = mix(col, uShell * float3(1.0, 0.88, 0.92), clamp(shell * (0.18 + 0.95 * stream), 0.0, 1.0) * 0.85);
+    col = mix(col, uInner, clamp(heart * (0.26 + 0.30 * smoothstep(0.0, 0.9, r) + 0.42 * veil), 0.0, 1.0));
+    col = mix(col, pale, clamp(rim * (0.14 + 1.05 * stream), 0.0, 1.0) * 0.86);
+    float dust = smoothstep(0.50, 0.72, fbm(float3(q * 2.4 + 17.0, 2.0)));
+    col = mix(col, uBase, dust * 0.45 * smoothstep(0.4, 1.0, d));
+    return half4(half3(col), 1.0);
+}
+"""
+
 /** A black hole: a dark disc, the glowing disc of gas round it, and the far side of that gas bent up over the top. */
 internal const val HOLE = NOISE + """
 uniform float2 uCentre;

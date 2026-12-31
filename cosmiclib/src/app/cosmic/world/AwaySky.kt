@@ -10,6 +10,7 @@ import app.cosmic.sky.dunes
 import app.cosmic.sky.globe
 import app.cosmic.sky.minuteLight
 import app.cosmic.sky.nebula
+import app.cosmic.sky.ringNebula
 import app.cosmic.sky.stars
 import app.cosmic.sky.twilight
 import kotlin.math.PI
@@ -34,7 +35,7 @@ fun DrawScope.drawAwayGas(theme: PhoneTheme, time: Float, hour: Float) {
     if (world.dunes) return dunes(0f, daylight(hour), 1f, 1f, time, theme.accent)
     if (gas != null) {
         val centre = Offset(size.width * Hero.DRAWER.x, size.height * Hero.DRAWER.y)
-        return nebula(gas[0], theme.heart ?: gas[1], theme.shell ?: gas[2], gas[3], centre, size.width * Hero.DRAWER.radius * 1.5f, time)
+        return ringNebula(gas[0], theme.heart ?: gas[1], theme.shell ?: gas[2], gas[3], centre, size.width * Hero.DRAWER.radius * 1.5f, time)
     }
     val top = if (world.light) Color(0xFFE9F1F6) else if (world.hours) hourTop(hour) else world.top
     val one = theme.accent

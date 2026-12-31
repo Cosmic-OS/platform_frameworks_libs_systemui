@@ -57,6 +57,7 @@ private class Numbers(private val shader: RuntimeShader) {
 
 private val globes = Painter(GLOBE)
 private val nebulas = Painter(NEBULA)
+private val rings = Painter(RING)
 private val holes = Painter(HOLE)
 private val dunes = Painter(DUNES)
 
@@ -115,9 +116,16 @@ fun DrawScope.globe(
     if (!done) paintedGlobe(globe, centre, radius, alpha)
 }
 
-/** A nebula from the inside, filling the space: a shell of gas around [centre]. Give it a third of the pixels. */
-fun DrawScope.nebula(base: Color, heart: Color, shell: Color, outer: Color, centre: Offset, radius: Float, time: Float) {
-    val done = nebulas.draw(this, canvas, 1f) {
+/** A soft cloud of gas filling the space, with a shell around [centre]. Give it a third of the pixels. */
+fun DrawScope.nebula(base: Color, heart: Color, shell: Color, outer: Color, centre: Offset, radius: Float, time: Float) =
+    gas(nebulas, base, heart, shell, outer, centre, radius, time)
+
+/** The same as a ring nebula, whose gas is made of strands. Give it half of the pixels. */
+fun DrawScope.ringNebula(base: Color, heart: Color, shell: Color, outer: Color, centre: Offset, radius: Float, time: Float) =
+    gas(rings, base, heart, shell, outer, centre, radius, time)
+
+private fun DrawScope.gas(painter: Painter, base: Color, heart: Color, shell: Color, outer: Color, centre: Offset, radius: Float, time: Float) {
+    val done = painter.draw(this, canvas, 1f) {
         set("uSize", size.width, size.height)
         set("uCentre", centre.x, centre.y)
         set("uScale", radius)
@@ -126,7 +134,7 @@ fun DrawScope.nebula(base: Color, heart: Color, shell: Color, outer: Color, cent
         set("uInner", heart)
         set("uShell", shell)
         set("uOuter", outer)
-        set("uStrength", 1f)
+        if (painter === nebulas) set("uStrength", 1f)
     }
     if (done) return
     drawRect(base, canvas.topLeft, canvas.size)
