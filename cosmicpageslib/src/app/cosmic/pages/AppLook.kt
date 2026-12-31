@@ -41,7 +41,7 @@ object AppLook {
     /** The same for small keys, on which the finest letters would be lost. */
     @JvmStatic
     fun keyface(dresser: Dresser, view: View): Typeface =
-        if (dresser.theme.face.run { optical != null || weight < 300 }) PageLook.body(view.context) else typeface(dresser, view)
+        if (dresser.theme.face.isFine) PageLook.body(view.context) else typeface(dresser, view)
 
     /** Keeps [dress] in step with the theme for as long as [view] is there. */
     @JvmStatic fun wear(dresser: Dresser, view: View, dress: Runnable) = dresser.wear(view, dress::run)

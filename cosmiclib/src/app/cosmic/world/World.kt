@@ -14,6 +14,9 @@ import app.cosmic.sky.Light
 
 /** How a theme sets its clock. The [size] is in dp on a screen 390 wide, as v5 draws it on the home screen. */
 class Face(@FontRes val font: Int, val weight: Int, val size: Float, val variable: Boolean = false, val optical: Float? = null) {
+    /** Whether its strokes get lost when it is small. */
+    val isFine: Boolean get() = optical != null || weight < 300 || font == R.font.cosmic_cormorant_garamond
+
     val family: FontFamily = FontFamily(
         if (!variable) {
             Font(font, FontWeight(weight))
