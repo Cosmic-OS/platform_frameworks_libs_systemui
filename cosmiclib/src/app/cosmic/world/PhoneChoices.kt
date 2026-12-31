@@ -16,6 +16,8 @@ data class PhoneChoices(
     val powerSky: Boolean = true,
     /** Whether an eclipse shows when the phone begins to charge. */
     val chargingSky: Boolean = true,
+    /** Whether the phone is dark or light as its theme is. */
+    val nightOfTheme: Boolean = true,
     val island: Island = Island(),
 ) {
     /** What a swipe down opens: Alerts on the one side and Controls on the other, or one of them wherever it starts. */
@@ -70,6 +72,7 @@ data class PhoneChoices(
         "opens=${opens.name}".takeIf { opens != Opens.SIDES },
         "power=0".takeIf { !powerSky },
         "charging=0".takeIf { !chargingSky },
+        "night=0".takeIf { !nightOfTheme },
         "without=${island.without.joinToString(",")}".takeIf { island.without.isNotEmpty() },
         "fill=${island.fill.name}".takeIf { island.fill != Fill.THEME },
         "light=0".takeIf { !island.light },
@@ -119,6 +122,7 @@ data class PhoneChoices(
                 opens = Opens.entries.firstOrNull { it.name == parts["opens"] } ?: Opens.SIDES,
                 powerSky = parts["power"] != "0",
                 chargingSky = parts["charging"] != "0",
+                nightOfTheme = parts["night"] != "0",
                 island = Island(
                     without = names("without").mapNotNullTo(mutableSetOf()) { name -> News.entries.firstOrNull { it.name == name } },
                     fill = Fill.entries.firstOrNull { it.name == parts["fill"] } ?: Fill.THEME,
