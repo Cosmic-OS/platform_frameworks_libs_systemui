@@ -29,6 +29,8 @@ class LockScene(
     /** Whose pictures it shows, and how far their colours are turned in degrees. What is grey stays grey. */
     private val pictures: String = id,
     val turn: Float = 0f,
+    /** The colour of letters on the always-on display, for a bright scene whose [light] is dark. It has a picture of its night. */
+    val inkByNight: Color? = null,
 ) {
     /** What moves in it by itself: a surface that boils, a body that floats, air that flows, or nothing. */
     enum class Life { BOIL, FLOAT, FLOW, STILL }
@@ -37,6 +39,12 @@ class LockScene(
 
     val back: File get() = File(FOLDER, "$pictures/back.webp")
     val front: File get() = File(FOLDER, "$pictures/front.webp")
+
+    /** The same place by night, which the always-on display shows. Only a bright scene has it, as others are dark enough. */
+    val night: File? get() = if (isBright) File(FOLDER, "$pictures/night.webp") else null
+
+    /** Whether what the system writes on it has to be dark. */
+    val isBright: Boolean get() = inkByNight != null
 
     companion object {
         /** Where the system keeps the pictures. */
@@ -99,11 +107,15 @@ object LockScenes {
             LockLook(clock = Clock(size = 0.56f, tall = 1.2f, weight = 0.16f, gap = 0.4f, y = 0.24f, hours = argb(0xFFEBD2), minutes = argb(0xFFA45C), fill = Fill.SOLID, fade = 0.2f, dateSize = 0.2f, dateGap = 0.5f)),
         ),
         LockScene(
-            "europa", R.string.cosmic_scene_europa, "europa", c(0xF3FAFF), c(0x9FD0EE), LockScene.Life.STILL,
+            "europa", R.string.cosmic_scene_europa, "europa", c(0x1D2A34), c(0xA8512F), LockScene.Life.STILL,
+            // The clock stands where it does at home, in the same letters, and goes from ink to light as night falls.
             LockLook(
-                clock = Clock(face = "europa", size = 0.62f, tall = 1.35f, weight = 0.3f, gap = 0.2f, y = 0.3f, fill = Fill.GLASS, rim = 0.2f, hours = argb(0xF3FAFF), minutes = argb(0xF3FAFF), dateSize = 0.2f, dateGap = 0.45f),
-                dust = Dust.SNOW,
+                clock = Clock(
+                    lines = Lines.TWO, face = "europa", size = 0.33f, gap = 0.06f, lead = 0.1f, x = 0.235f, y = 0.225f, weight = 0.3f, zero = false,
+                    dateAt = Place.BELOW, dateSize = 0.45f, dateGap = 0.35f, caps = false,
+                ),
             ),
+            inkByNight = c(0xF3FAFF),
         ),
         LockScene(
             "lyra", R.string.cosmic_scene_lyra, "lyra", c(0xF6E9DA), c(0xF29C96), LockScene.Life.FLOW,
@@ -132,4 +144,13 @@ object LockScenes {
         val scene = shown(look, world)
         return ClockPainter.Inks((scene?.light ?: Color.White).toArgb(), accent.toArgb())
     }
+
+    /** The same on the always-on display, which is dark whatever the scene is. */
+    fun inksByNight(look: LockLook, world: String, accent: Color): ClockPainter.Inks {
+        val scene = shown(look, world)
+        return ClockPainter.Inks((scene?.inkByNight ?: scene?.light ?: Color.White).toArgb(), accent.toArgb())
+    }
+
+    /** Whether the lock screen is so bright that what the system writes on it has to be dark. */
+    fun isBright(look: LockLook, world: String): Boolean = look.isOn && look.dim < 0.4f && shown(look, world)?.isBright == true
 }

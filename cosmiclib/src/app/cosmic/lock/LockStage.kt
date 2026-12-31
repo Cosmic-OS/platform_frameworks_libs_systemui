@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
@@ -61,14 +62,12 @@ import app.cosmic.core.Globe
 import app.cosmic.lock.LockLook.Dust
 import app.cosmic.lock.LockLook.Fill
 import app.cosmic.lock.LockLook.Style
-import app.cosmic.sky.coarse
 import app.cosmic.sky.smooth
 import app.cosmic.world.Hero
 import app.cosmic.world.PhoneTheme
 import app.cosmic.world.drawAwayGas
 import app.cosmic.world.drawAwayWorld
 import java.time.LocalTime
-import java.util.Calendar
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.max
@@ -80,7 +79,7 @@ import kotlinx.coroutines.withContext
 
 /** The pictures of a scene. [far] is what glass is filled with: the picture as it looks through thick glass. */
 @Immutable
-class ScenePictures(val back: ImageBitmap, val front: ImageBitmap?, val far: Bitmap)
+class ScenePictures(val back: ImageBitmap, val front: ImageBitmap?, val far: Bitmap, val night: ImageBitmap? = null)
 
 /** Reads the pictures of a scene, and gives them back when nobody looks any more. */
 object SceneReader {
@@ -97,11 +96,12 @@ object SceneReader {
             val front = runCatching {
                 if (scene != null) scene.front.takeIf { it.exists() }?.let { decode(ImageDecoder.createSource(it), small) } else decode(ImageDecoder.createSource(context.contentResolver, own(user, "front")), small)
             }.getOrNull()
+            val night = runCatching { scene?.night?.let { decode(ImageDecoder.createSource(it), small) } }.getOrNull()
             val soft = back.copy(Bitmap.Config.ARGB_8888, false)
             // Small enough that scaling it up again is the blur.
             var far = Bitmap.createScaledBitmap(soft, soft.width / 4, soft.height / 4, true)
             far = Bitmap.createScaledBitmap(far, max(1, far.width / 6), max(1, far.height / 6), true)
-            ScenePictures(back.asImageBitmap(), front?.asImageBitmap(), far)
+            ScenePictures(back.asImageBitmap(), front?.asImageBitmap(), far, night?.asImageBitmap())
         } catch (e: Exception) {
             Log.w(TAG, "Could not read the scene $id", e)
             null
@@ -210,6 +210,7 @@ fun LockStage(
     val worn = remember(look, theme.world.id) { LockScenes.worn(look, theme.world.id) }
     val scene = LockScenes.shown(look, theme.world.id)
     val inks = LockScenes.inks(look, theme.world.id, theme.accent)
+    val asleep = LockScenes.inksByNight(look, theme.world.id, theme.accent)
     val pictureId = scene?.id ?: worn.scene
     val pictures by produceState<ScenePictures?>(null, pictureId, if (scene == null) look.own else 0, user) {
         value = SceneReader.read(context, pictureId, isSmall, user)
@@ -227,7 +228,11 @@ fun LockStage(
 
     Box(modifier.fillMaxSize().clipToBounds()) {
         val picture = pictures
-        val shade = { dark: Float -> (1 - dark * (1 - 0.75f * worn.aod.picture)) }
+        val night = picture?.night
+        // Night falls over a bright scene for the keys of a PIN too, and it is day again on the way home.
+        val fallen = { falling(max(state.doze(), state.away() * (1 - smooth(0f, 0.35f, state.leave())))) }
+        // A picture of the night is dark already.
+        val shade = { dark: Float -> (1 - dark * (1 - (if (night != null) 0.3f + 0.7f * worn.aod.picture else 0.75f * worn.aod.picture))) }
         Box(
             Modifier.fillMaxSize().graphicsLayer {
                 val gone = state.leave()
@@ -241,6 +246,7 @@ fun LockStage(
         ) {
             if (picture != null) {
                 Living(picture.back, scene?.life ?: LockScene.Life.STILL) { time }
+                if (night != null) Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = fallen() }) { cover(night) }
             } else if (scene != null) {
                 Sky(theme) { time }
             }
@@ -270,7 +276,7 @@ fun LockStage(
                         translationX = x
                         translationY = y
                         // What is behind it was only made up, so it goes together with that, and dark but never clear.
-                        alpha = state.held
+                        alpha = state.held * if (night != null) 1 - fallen() else 1f
                         if (frontShade() > 0.01f || worn.dye > 0.01f) compositingStrategy = CompositingStrategy.Offscreen
                     },
                 ) {
@@ -284,14 +290,14 @@ fun LockStage(
             }
         }
         if (!worn.depth) near()
-        StageClock(worn, picture, inks, state, { lean }, news, tick)
+        StageClock(worn, picture, inks, asleep, state, { lean }, news, tick)
         if (worn.depth) {
             near()
             // On the always-on display the time has to be read, so it shines through what stands in front of it.
             val isDark by remember(state) { derivedStateOf { state.doze() > 0.05f } }
             if (isDark && picture?.front != null) {
                 val much = if (worn.aod.style == Style.SAME) 0.45f else 1f
-                Box(Modifier.fillMaxSize().graphicsLayer { alpha = much * state.doze() * state.doze() }) { StageClock(worn, picture, inks, state, { lean }, news, tick) }
+                Box(Modifier.fillMaxSize().graphicsLayer { alpha = much * state.doze() * state.doze() }) { StageClock(worn, picture, inks, asleep, state, { lean }, news, tick) }
             }
         }
         if (worn.dust != Dust.NONE && pace > 0f) {
@@ -299,6 +305,9 @@ fun LockStage(
         }
     }
 }
+
+/** How far night has come over a bright scene once the phone is asleep by [doze]. */
+private fun falling(doze: Float) = smooth(0f, 0.7f, doze)
 
 /** The picture is this much larger than the screen, so that it has no edges when it moves. */
 private const val NEAR = 1.06f
@@ -400,12 +409,12 @@ private fun Living(picture: ImageBitmap, life: LockScene.Life, modifier: Modifie
 @Composable
 private fun Sky(theme: PhoneTheme, time: () -> Float) {
     val hour = remember { LocalTime.now().run { hour + minute / 60f } }
-    Canvas(Modifier.fillMaxSize().coarse(0.34f)) { drawAwayGas(theme, time(), hour) }
+    Canvas(Modifier.fillMaxSize()) { drawAwayGas(theme, time(), hour) }
     Canvas(Modifier.fillMaxSize()) { drawAwayWorld(theme, time(), hour, hero = if (theme.world.globe.kind == Globe.Kind.HOLE) Hero(0.5f, 0.66f, 0.5f) else Hero(0.5f, 0.78f, 0.46f)) }
 }
 
 @Composable
-private fun StageClock(look: LockLook, pictures: ScenePictures?, inks: ClockPainter.Inks, state: StageState, lean: () -> Offset, news: () -> AodNews, tick: Long) {
+private fun StageClock(look: LockLook, pictures: ScenePictures?, awake: ClockPainter.Inks, asleep: ClockPainter.Inks, state: StageState, lean: () -> Offset, news: () -> AodNews, tick: Long) {
     val context = LocalContext.current
     val clock = look.clock
     val moment by rememberMoment(clock, tick)
@@ -452,11 +461,13 @@ private fun StageClock(look: LockLook, pictures: ScenePictures?, inks: ClockPain
         val placed = painter.clear(clock, shown, size.width, size.height, CLEAR_TOP * min(size.width, size.height * 0.52f))
         val worn = if (aside > 0f) asideClock(placed, aside, size, painter.fits(clock, shown, size.width, size.height, ::rested)) else placed
         drawIntoCanvas { canvas ->
+            // On a bright scene the time goes from ink to light on its way into the night.
+            val inks = if (awake.light == asleep.light || dark <= 0f) awake else awake.copy(light = lerp(Color(awake.light), Color(asleep.light), falling(dark)).toArgb())
             val ink = if (dark > 0f && isSame && look.aod.colour != LockLook.LIGHT) inks.copy(light = inks.of(look.aod.colour)) else inks
             val own = if (isSame) 1 - dark * (1 - look.aod.light) else 1 - (dark * 2f).coerceAtMost(1f)
             painter.draw(canvas.nativeCanvas, worn, shown, ink, size.width, size.height, if (isSame) dark else 0f, own, glass, before, turned.value)
             val other = ((dark - 0.35f) / 0.65f).coerceIn(0f, 1f)
-            if (other > 0f) aod.draw(canvas.nativeCanvas, look.aod, clock, news(), inks.of(look.aod.colour), inks.accent, size.width, size.height, other)
+            if (other > 0f) aod.draw(canvas.nativeCanvas, look.aod, clock, news(), asleep.of(look.aod.colour), asleep.accent, size.width, size.height, other)
         }
     }
 }
