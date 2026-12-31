@@ -567,7 +567,7 @@ class Dresser internal constructor(private val activity: Activity, private val b
         const val TALL = 560
 
         /** How many letters make more than a heading, and how far the planet in the corner reaches into a page in dp. */
-        const val LONG = 40
+        const val LONG = 28
         const val PLANET = 128f
 
         /** Text that begins this far down in dp is below the planet. */
