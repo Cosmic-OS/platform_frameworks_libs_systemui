@@ -35,8 +35,10 @@ import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.GlobalPositionAwareModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.TraversableNode
 import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.node.traverseAncestors
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
@@ -451,7 +453,7 @@ fun Modifier.keepFor(backdrop: Backdrop, view: View, under: Backdrop? = null, mo
     this then
         remember(backdrop, view, under) {
             // A layer of its own, so that glass in front of it can change without the sky being drawn again.
-            Modifier.graphicsLayer().drawWithContent {
+            Modifier.then(KeeperElement(backdrop, under)).graphicsLayer().drawWithContent {
                 moving()
                 val scope = this
                 under?.version
@@ -474,6 +476,26 @@ fun Modifier.glass(
     above: Dp = 0.dp,
     below: Dp = 0.dp,
 ): Modifier = this then GlassElement(corner, tint, kind, thickness, plain, above, below)
+
+/** Marks what is kept for [backdrop], so that glass within it can tell. */
+private data class KeeperElement(val backdrop: Backdrop, val under: Backdrop?) : ModifierNodeElement<KeeperNode>() {
+    override fun create() = KeeperNode(backdrop, under)
+
+    override fun update(node: KeeperNode) {
+        node.backdrop = backdrop
+        node.under = under
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "keptForGlass"
+    }
+}
+
+private class KeeperNode(var backdrop: Backdrop, var under: Backdrop?) : Modifier.Node(), TraversableNode {
+    override val traverseKey get() = KEEPER
+}
+
+private const val KEEPER = "app.cosmic.glass.keeper"
 
 /** How far down the light reaches in a pane made of rows, in dp. */
 private const val FADE = 48f
@@ -513,6 +535,23 @@ private class GlassNode(var look: GlassElement) :
         view = currentValueOf(LocalView).also { it.viewTreeObserver.addOnPreDrawListener(this) }
     }
 
+    /**
+     * What this looks through. A pane that is itself part of that would show itself for ever, and the graphics card would never
+     * be done, so it looks through to what is behind it instead.
+     */
+    private fun behind(): Backdrop? {
+        var behind = currentValueOf(LocalBackdrop) ?: return null
+        var isClear = true
+        traverseAncestors(KEEPER) {
+            if (it is KeeperNode && it.backdrop === behind) {
+                val under = it.under
+                if (under == null) isClear = false else behind = under
+            }
+            isClear
+        }
+        return behind.takeIf { isClear }
+    }
+
     override fun onDetach() {
         view?.viewTreeObserver?.removeOnPreDrawListener(this)
         view = null
@@ -546,7 +585,7 @@ private class GlassNode(var look: GlassElement) :
     }
 
     override fun ContentDrawScope.draw() {
-        val behind = currentValueOf(LocalBackdrop)
+        val behind = behind()
         val canvas = drawContext.canvas.nativeCanvas
         behind?.version
         val above = look.above.toPx()
