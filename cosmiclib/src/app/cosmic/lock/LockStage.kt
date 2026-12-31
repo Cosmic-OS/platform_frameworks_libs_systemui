@@ -42,6 +42,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ShaderBrush
@@ -294,10 +295,21 @@ fun LockStage(
 /** The picture is this much larger than the screen, so that it has no edges when it moves. */
 private const val NEAR = 1.06f
 
+/** How large the picture has become when you have flown through it. The home screen stands in it at this size. */
+const val ARRIVED = NEAR + 0.12f
+
 /** Which place of a picture of [wide] by [high] is seen [at] a place of a stage of [size], each from 0 to 1 across and down the picture. */
 fun placeInPicture(at: Offset, size: IntSize, wide: Int, high: Int): Offset {
     val scale = max(size.width / wide.toFloat(), size.height / high.toFloat()) * NEAR
     return Offset(((at.x - size.width / 2f) / scale + wide / 2f) / wide, ((at.y - size.height / 2f) / scale + high / 2f) / high)
+}
+
+private fun DrawScope.cover(picture: ImageBitmap, filter: ColorFilter?) {
+    val scale = max(size.width / picture.width, size.height / picture.height)
+    val wide = (picture.width * scale).roundToInt()
+    val high = (picture.height * scale).roundToInt()
+    val at = IntOffset(((size.width - wide) / 2).roundToInt(), ((size.height - high) / 2).roundToInt())
+    drawImage(picture, dstOffset = at, dstSize = IntSize(wide, high), colorFilter = filter)
 }
 
 private fun DrawScope.cover(picture: ImageBitmap, tint: Color? = null, mode: BlendMode = BlendMode.SrcAtop) {
@@ -348,29 +360,33 @@ half4 main(float2 at) {
 }
 """
 
-@Composable
-private fun Living(picture: ImageBitmap, life: LockScene.Life, modifier: Modifier = Modifier, time: () -> Float) {
-    val shader = remember(picture) {
-        if (life != LockScene.Life.BOIL && life != LockScene.Life.FLOW) return@remember null
-        runCatching { RuntimeShader(ALIVE) }.getOrNull()
-    }
-    val source = remember(picture) { if (shader == null) null else BitmapShader(picture.asAndroidBitmap(), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
-    val fit = remember { Matrix() }
-    Canvas(modifier.fillMaxSize()) {
-        if (shader == null || source == null || !drawContext.canvas.nativeCanvas.isHardwareAccelerated) return@Canvas cover(picture)
-        val scale = max(size.width / picture.width, size.height / picture.height)
+/** A picture of a scene that can be drawn anywhere, and lives as its scene does. */
+class LivingPicture(val image: ImageBitmap, private val life: LockScene.Life = LockScene.Life.STILL) {
+    private val shader = if (life != LockScene.Life.BOIL && life != LockScene.Life.FLOW) null else runCatching { RuntimeShader(ALIVE) }.getOrNull()
+    private val source = if (shader == null) null else BitmapShader(image.asAndroidBitmap(), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+    private val fit = Matrix()
+
+    /** Fills all there is to draw on, as the lock screen does. */
+    fun fill(scope: DrawScope, time: Float, filter: ColorFilter? = null) = with(scope) {
+        if (shader == null || source == null || !drawContext.canvas.nativeCanvas.isHardwareAccelerated) return cover(image, filter)
+        val scale = max(size.width / image.width, size.height / image.height)
         fit.setScale(scale, scale)
-        fit.postTranslate((size.width - picture.width * scale) / 2, (size.height - picture.height * scale) / 2)
+        fit.postTranslate((size.width - image.width * scale) / 2, (size.height - image.height * scale) / 2)
         source.setLocalMatrix(fit)
         shader.setInputShader("uPicture", source)
         shader.setFloatUniform("uSize", size.width, size.height)
-        shader.setFloatUniform("uTime", time())
+        shader.setFloatUniform("uTime", time)
         shader.setFloatUniform("uMuch", if (life == LockScene.Life.BOIL) 0.012f else 0.006f)
         shader.setFloatUniform("uBoil", if (life == LockScene.Life.BOIL) 1f else 0f)
-        drawRect(ShaderBrush(shader))
+        drawRect(ShaderBrush(shader), colorFilter = filter)
     }
 }
 
+@Composable
+private fun Living(picture: ImageBitmap, life: LockScene.Life, modifier: Modifier = Modifier, time: () -> Float) {
+    val alive = remember(picture) { LivingPicture(picture, life) }
+    Canvas(modifier.fillMaxSize()) { alive.fill(this, if (life == LockScene.Life.STILL) 0f else time()) }
+}
 
 /** The living sky of the theme, for as long as there is no picture of it. */
 @Composable
