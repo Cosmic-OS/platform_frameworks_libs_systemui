@@ -70,6 +70,9 @@ class ClockPainter(private val context: Context) {
         val digits = mutableListOf<Digit>()
         val leaving = mutableListOf<Digit>()
         val box = RectF()
+
+        /** How far some digits of this face hang below the others. */
+        var drop = 0f
     }
 
     private var kept: Kept? = null
@@ -80,12 +83,14 @@ class ClockPainter(private val context: Context) {
 
     /** Where the numerals and the lines beside them are on a screen of this size, before they are turned. */
     fun bounds(clock: Clock, moment: Moment, width: Float, height: Float): RectF {
-        val box = RectF(lay(clock, moment, null, width, height).box)
+        val laid = lay(clock, moment, null, width, height)
+        val box = RectF(laid.box)
         val lines = small(clock, moment).size
         if (lines > 0) {
             val text = textSize(clock, width)
-            val room = text * (0.4f + 2.2f * clock.dateGap) + text * 1.35f * lines
-            if (clock.dateAt == Place.BELOW) box.bottom += room else box.top -= room
+            val isBelow = clock.dateAt == Place.BELOW
+            val room = away(clock, text, if (isBelow) laid.drop else 0f) + text * 1.35f * lines
+            if (isBelow) box.bottom += room else box.top -= room
         }
         return box
     }
@@ -141,7 +146,7 @@ class ClockPainter(private val context: Context) {
             canvas.restore()
         }
         if (drawn.mirror && thin < 1f) mirror(canvas, laid, drawn, inks, seen * (1 - thin))
-        text(canvas, drawn, moment, inks, box, width, alpha)
+        text(canvas, drawn, moment, inks, box, laid.drop, width, alpha)
         canvas.restoreToCount(saved)
     }
 
@@ -154,7 +159,7 @@ class ClockPainter(private val context: Context) {
     private fun lay(clock: Clock, moment: Moment, before: Moment?, width: Float, height: Float): Kept {
         kept?.let { if (it.clock == clock && it.moment == moment && it.before == before && it.width == width && it.height == height) return it }
         val laid = Kept(clock, moment, before, width, height)
-        val now = place(clock, moment, before, width, height, laid.box)
+        val now = place(clock, moment, before, width, height, laid.box) { laid.drop = it }
         laid.digits += now
         if (before != null && before.hours.length == moment.hours.length) {
             laid.leaving += place(clock, before, moment, width, height, RectF()).filter { it.isNew }
@@ -163,7 +168,7 @@ class ClockPainter(private val context: Context) {
         return laid
     }
 
-    private fun place(clock: Clock, moment: Moment, other: Moment?, width: Float, height: Float, box: RectF): List<Digit> {
+    private fun place(clock: Clock, moment: Moment, other: Moment?, width: Float, height: Float, box: RectF, dropped: (Float) -> Unit = {}): List<Digit> {
         class Raw(val glyph: ClockFaces.Glyph, val part: Part, val x: Float, val row: Int, val isNew: Boolean)
 
         val rows: List<List<Pair<Part, String>>> = when (clock.lines) {
@@ -205,6 +210,7 @@ class ClockPainter(private val context: Context) {
         val wide = (if (isSideways) tallest else widest) * scale
         val tall = (if (isSideways) widest else tallest) * scale
         box.set(centreX - wide / 2, centreY - tall / 2, centreX + wide / 2, centreY + tall / 2)
+        if (!isSideways) dropped(ClockFaces.drop(context, clock.face, clock.weight, clock.tall) * scale)
         return raws.map { raw ->
             val x = (raw.x - widths[raw.row] / 2) * scale
             val y = (raw.row * (high + lead) - tallest / 2) * scale
@@ -269,7 +275,9 @@ class ClockPainter(private val context: Context) {
             }
             paint.shader = null
             paint.color = colour
-            paint.alpha = ((if (glass != null) 40 else 70) * alpha * (1 - thin)).toInt()
+            // Small numerals have little glass to be seen by, so theirs is milkier.
+            val milk = 150 * (1 - digit.box.height() / (110f * unit)).coerceIn(0f, 1f)
+            paint.alpha = (((if (glass != null) 40 else 70) + milk) * alpha * (1 - thin)).toInt()
             canvas.drawPath(digit.path, paint)
             // Light falls on it from the upper left and leaves at the lower right.
             canvas.save()
@@ -349,7 +357,10 @@ class ClockPainter(private val context: Context) {
 
     private fun textSize(clock: Clock, width: Float) = (9f + 18f * clock.dateSize) * width / 390f
 
-    private fun text(canvas: Canvas, clock: Clock, moment: Moment, inks: Inks, box: RectF, width: Float, alpha: Float) {
+    /** The room between the numerals and the date in letters of [size], which keep clear of digits that hang [drop] below the others. */
+    private fun away(clock: Clock, size: Float, drop: Float) = max(size * (0.4f + 2.2f * clock.dateGap), if (drop > 0f) drop + size * 0.5f else 0f)
+
+    private fun text(canvas: Canvas, clock: Clock, moment: Moment, inks: Inks, box: RectF, drop: Float, width: Float, alpha: Float) {
         val lines = small(clock, moment)
         if (lines.isEmpty()) return
         small.color = inks.of(clock.dateColour)
@@ -361,10 +372,11 @@ class ClockPainter(private val context: Context) {
         val widest = lines.maxOf { small.measureText(it) }
         if (widest > width * 0.9f) small.textSize *= width * 0.9f / widest
         val step = small.textSize * 1.35f
-        val away = small.textSize * (0.4f + 2.2f * clock.dateGap)
+        val isBelow = clock.dateAt == Place.BELOW
+        val away = away(clock, small.textSize, if (isBelow) drop else 0f)
         // Letters that are set apart have the space of one after the last, which would pull them to the left.
         val x = (box.centerX() + small.letterSpacing * small.textSize / 2).coerceIn(min(widest, width * 0.9f) / 2 + width * 0.04f, width - min(widest, width * 0.9f) / 2 - width * 0.04f)
-        if (clock.dateAt == Place.BELOW) {
+        if (isBelow) {
             lines.forEachIndexed { i, line -> canvas.drawText(line, x, box.bottom + away + small.textSize * 0.75f + i * step, small) }
         } else {
             lines.forEachIndexed { i, line -> canvas.drawText(line, x, box.top - away - (lines.size - 1 - i) * step, small) }

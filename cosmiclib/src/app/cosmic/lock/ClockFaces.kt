@@ -55,6 +55,24 @@ object ClockFaces {
         return Glyph(path, bounds.width() * scale, box.height() * scale * tall)
     }
 
+    private class Drop(val id: String, val weight: Float, val tall: Float, val much: Float)
+
+    private var dropped: Drop? = null
+
+    /** How far the lowest digit of a face hangs below its nought, in the same measure as [glyph]. That is the same all day. */
+    internal fun drop(context: Context, id: String, weight: Float, tall: Float): Float {
+        if (letters[id] == null) return 0f
+        dropped?.let { if (it.id == id && it.weight == weight && it.tall == tall) return it.much }
+        val box = RectF()
+        val much = "34579".maxOf { char ->
+            val glyph = glyph(context, id, char, weight, tall)
+            glyph.path.computeBounds(box, true)
+            box.bottom - glyph.height
+        }
+        // Round digits always reach a little further than flat ones.
+        return (if (much > 0.06f) much else 0f).also { dropped = Drop(id, weight, tall, it) }
+    }
+
     /** Draws a digit along the middle of its stroke, and hands back the shape of that stroke. */
     private fun stroke(char: Char, weight: Float, tall: Float, round: Float): Glyph {
         val s = 0.05f + 0.33f * weight
