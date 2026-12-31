@@ -1,5 +1,6 @@
 package app.cosmic.pages
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.res.ColorStateList
 import android.graphics.Color as AndroidColor
@@ -85,11 +86,17 @@ class Dresser internal constructor(val activity: Activity, private val book: Pag
         decor.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> sky.post(::spread) }
         window.setBackgroundDrawable(ColorDrawable(theme.world.top.toArgb()))
         window.isNavigationBarContrastEnforced = false
+        // Apps that are made for an older Android paint the bars of the system themselves.
+        window.statusBarColor = AndroidColor.TRANSPARENT
+        window.navigationBarColor = AndroidColor.TRANSPARENT
+        // The theme has its own colours for the night.
+        decor.isForceDarkAllowed = false
         content.background = null
         bars()
         if (activity !is FragmentActivity || activity.supportFragmentManager.fragments.isEmpty()) book.planetOf(activity, null)?.let(sky::show)
         if (book.dress(activity, null, content, this)) return
-        head(content)
+        // The bar of some pages is beside their content.
+        head(decor)
         cards(content)
         // A page without fragments is one sheet, below its title.
         if (activity !is FragmentActivity || activity.supportFragmentManager.fragments.isEmpty()) {
@@ -189,6 +196,7 @@ class Dresser internal constructor(val activity: Activity, private val book: Pag
     fun head(page: View) {
         page.findViewById<View>(com.android.settingslib.collapsingtoolbar.R.id.content_parent)?.background = null
         (page as? ViewGroup)?.descendants?.toList()?.forEach { view ->
+            if (view.id == barFrame || view.id == androidx.appcompat.R.id.action_bar_container) view.background = null
             when (view) {
                 is AppBarLayout -> clear(view)
                 is CollapsingToolbarLayout -> title(view)
@@ -197,6 +205,10 @@ class Dresser internal constructor(val activity: Activity, private val book: Pag
             }
         }
     }
+
+    /** What holds the bar that a window brings along. */
+    @get:SuppressLint("DiscouragedApi")
+    private val barFrame by lazy { activity.resources.getIdentifier("action_bar_container", "id", "android") }
 
     private fun clear(bar: AppBarLayout) {
         bar.setBackgroundColor(AndroidColor.TRANSPARENT)
@@ -258,6 +270,8 @@ class Dresser internal constructor(val activity: Activity, private val book: Pag
         button.layoutParams = button.layoutParams.apply {
             width = size
             height = size
+            // A bar without room at its side would have the drop at the very edge of the screen.
+            if (this is ViewGroup.MarginLayoutParams && marginStart == 0 && button.left == 0 && (button.parent as View).run { left == 0 && paddingStart == 0 }) marginStart = (10 * density).toInt()
         }
         button.background = PageLook.glass(button, sky.backdrop, theme, 23.dp, GlassKind.CHIP)
     }
@@ -300,6 +314,7 @@ class Dresser internal constructor(val activity: Activity, private val book: Pag
                 ink(row)
                 cards(row)
                 aside(list, row)
+                row.doOnLayout { groups.room(row) }
             }
 
             override fun onChildViewDetachedFromWindow(row: View) = Unit

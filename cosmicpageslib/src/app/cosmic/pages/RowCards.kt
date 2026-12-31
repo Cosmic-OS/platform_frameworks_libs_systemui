@@ -21,11 +21,20 @@ interface Rows {
 }
 
 /** Draws a [RowPanes] behind the rows of a [list]. */
-class RowCards(list: RecyclerView, dresser: Dresser, rows: Rows, edge: Int = 0) : RecyclerView.ItemDecoration() {
-    private val panes = RowPanes(list, dresser, rows, edge)
+class RowCards(list: RecyclerView, dresser: Dresser, private val rows: Rows, edge: Int = 0) : RecyclerView.ItemDecoration() {
+    private val panes = RowPanes(list, dresser, rows, edge, -AROUND)
 
     init {
         list.addItemDecoration(this)
+    }
+
+    override fun getItemOffsets(out: Rect, view: View, parent: RecyclerView, state: RecyclerView.State) {
+        out.setEmpty()
+        // A row with a heading of its own has room above its card already.
+        if (rows.cardOf(view) !== view) return
+        val at = parent.getChildAdapterPosition(view)
+        out.top = ((if (at == 0) AROUND else if (rows.begins(view)) 2 * AROUND + 6 else 0) * parent.resources.displayMetrics.density).toInt()
+        if (at == state.itemCount - 1) out.bottom = (AROUND * parent.resources.displayMetrics.density).toInt()
     }
 
     override fun onDraw(canvas: Canvas, parent: RecyclerView, state: RecyclerView.State) {
@@ -35,12 +44,18 @@ class RowCards(list: RecyclerView, dresser: Dresser, rows: Rows, edge: Int = 0) 
     }
 }
 
-/** One pane of glass behind each group of rows in any [list] of an app, with a hairline between them. */
-class RowPanes(private val list: ViewGroup, private val dresser: Dresser, private val rows: Rows, private val edge: Int = 0) {
+/** How far a card reaches beyond its first and its last row, in dp. */
+private const val AROUND = 5
+
+/**
+ * One pane of glass behind each group of rows in any [list] of an app, with a hairline between them. The panes keep [edge]
+ * from the sides of the list, and are [apart] dp smaller than their rows above and below, or larger if that is negative.
+ */
+class RowPanes @JvmOverloads constructor(private val list: ViewGroup, private val dresser: Dresser, private val rows: Rows, private val edge: Int = 0, apart: Int = 2) {
     private val panes = mutableListOf<GlassDrawable>()
     private val density = list.resources.displayMetrics.density
     private val beyond = (2 * PageLook.CORNER.value * density).toInt()
-    private val gap = (4 * density).toInt()
+    private val gap = (apart * density).toInt()
     private val group = Rect()
     private val spot = Rect()
     private val hair = Paint().apply { strokeWidth = maxOf(1f, 0.5f * density) }
@@ -102,8 +117,11 @@ class RowPanes(private val list: ViewGroup, private val dresser: Dresser, privat
 
     private fun pane(index: Int, canvas: Canvas) {
         if (index == panes.size) panes += PageLook.glass(list, dresser.sky.backdrop, dresser.theme)
-        if (group.left < edge) group.left = edge
-        if (group.right > list.width - edge) group.right = list.width - edge
+        // Cards that stand above each other are as wide as each other, whatever their rows keep clear.
+        if (edge > 0) {
+            group.left = edge
+            group.right = list.width - edge
+        }
         // A little room between one card and the next.
         group.inset(0, gap)
         panes[index].bounds = group

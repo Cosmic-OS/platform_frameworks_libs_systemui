@@ -106,7 +106,26 @@ class GlassGroups(private val list: RecyclerView, private val backdrop: Backdrop
         return (if (rtl) row.width - x - view.width else x).toFloat()
     }
 
-    private fun isRow(row: View) = row.background != null && row.height > 0 && row.visibility == View.VISIBLE
+    private fun isRow(row: View) = row.background != null && row.height > 0 && row.visibility == View.VISIBLE && !isHeading(row)
+
+    /** Headings of apps that don't have the rows of Settings look like something that can be touched. */
+    private fun isHeading(row: View): Boolean {
+        val at = list.getChildAdapterPosition(row)
+        return at >= 0 && (list.adapter as? PreferenceGroupAdapter)?.getItem(at) is PreferenceCategory
+    }
+
+    /** Gives what is in [row] room beside the edges of its pane, if the app has not done that itself. */
+    fun room(row: View) {
+        val rtl = row.layoutDirection == View.LAYOUT_DIRECTION_RTL
+        val parts = listOf(android.R.id.icon, android.R.id.title).mapNotNull { row.findViewById<View>(it) }.filter { it.isShown && it.width > 0 }
+        if (parts.isEmpty() || row.width == 0) return
+        val edge = (EDGE * density).toInt()
+        val beside = if (row.left < edge && row.right > list.width - edge) edge else 0
+        val now = parts.minOf { startIn(it, row, rtl) }
+        if (now >= beside + 8 * density) return
+        val more = (beside + (if (isHeading(row)) 4 else 18) * density - now).toInt()
+        row.setPaddingRelative(row.paddingStart + more, row.paddingTop, maxOf(row.paddingEnd, (beside + 18 * density).toInt()), row.paddingBottom)
+    }
 
     private fun pane(index: Int, canvas: Canvas) {
         if (index == panes.size) panes += PageLook.glass(list, backdrop, theme)

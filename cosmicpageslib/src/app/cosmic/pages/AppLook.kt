@@ -27,6 +27,11 @@ object AppLook {
     /** Text on a card. */
     @JvmStatic fun cardInk(view: View): Int = PageLook.cardInk(view.context)
 
+    /** The accent as it can be read on a card, which is pale by day. */
+    @JvmStatic
+    fun cardAccent(dresser: Dresser, view: View): Int =
+        if (PageLook.isNight(view.context)) dresser.theme.accent.toArgb() else Dye.readable(dresser.theme.accent, Color(0xFFE6E4EA), 4.5).toArgb()
+
     /** The letters of the theme's clock. */
     @JvmStatic fun typeface(dresser: Dresser, view: View): Typeface = PageLook.typeface(view.context, dresser.theme)
 
