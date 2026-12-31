@@ -319,6 +319,9 @@ class Dresser internal constructor(val activity: Activity, private val book: Pag
         // Rows get their room once they have a place, and are laid out again before anybody sees them.
         val fresh = mutableSetOf<View>()
         beforeFrames(list) {
+            // Rows that go on behind the bar of the system would fade above it, and be there again below.
+            val fades = list.paddingBottom == 0
+            if (list.isVerticalFadingEdgeEnabled != fades) list.isVerticalFadingEdgeEnabled = fades
             val moved = fresh.count { it.isAttachedToWindow && groups.room(it) }
             fresh.clear()
             moved == 0
