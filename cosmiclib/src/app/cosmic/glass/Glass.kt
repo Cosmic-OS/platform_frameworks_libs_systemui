@@ -635,6 +635,7 @@ class GlassDrawable(
     private val pane = GlassPane()
     private val plain = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = tint.toArgb() }
     private val at = Matrix()
+    private val shape = android.graphics.Path()
     private var glow = 0f
     private var x = 0f
     private var y = 0f
@@ -674,11 +675,20 @@ class GlassDrawable(
         val w = box.width().toFloat()
         val h = box.height().toFloat()
         val round = corner.value * density
+        if (isCut()) {
+            shape.rewind()
+            shape.addRoundRect(0f, 0f, w, h, round, round, android.graphics.Path.Direction.CW)
+            canvas.clipPath(shape)
+        }
         if (backdrop == null || !pane.draw(canvas, backdrop, at, w, h, round, tint, kind, density, thickness, pressX = x - box.left, pressY = y - box.top, press = glow)) {
             canvas.drawRoundRect(0f, 0f, w, h, round, round, plain)
         }
         canvas.restore()
     }
+
+    /** Whether the shadow would end at the edges of the view, where it is seen as a square on a bright sky. */
+    private fun isCut() = bounds.left == 0 && bounds.top == 0 && bounds.width() == view.width && bounds.height() == view.height &&
+        beyond.isEmpty && (view.parent as? android.view.ViewGroup)?.clipChildren != false
 
     /** What is in the view can be cut to the shape of the glass. It has no shadow, which would be seen through it. */
     override fun getOutline(outline: android.graphics.Outline) {
