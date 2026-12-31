@@ -275,9 +275,14 @@ class ClockPainter(private val context: Context) {
             }
             paint.shader = null
             paint.color = colour
-            // Small numerals have little glass to be seen by, so theirs is milkier.
-            val milk = 250 * (1 - digit.box.height() / (110f * unit)).coerceIn(0f, 1f)
-            paint.alpha = (((if (glass != null) 40 else 70) + milk) * alpha * (1 - thin)).toInt()
+            // Small numerals have little glass to be seen by, so theirs is milk, and their finest lines are stronger.
+            val milk = ((1 - digit.box.height() / (110f * unit)) * 2.4f).coerceIn(0f, 1f)
+            val clear = if (glass != null) 40 else 70
+            paint.alpha = ((clear + (240 - clear) * milk) * alpha * (1 - thin)).toInt()
+            if (milk > 0f) {
+                paint.style = Paint.Style.FILL_AND_STROKE
+                paint.strokeWidth = 1.1f * unit * milk
+            }
             canvas.drawPath(digit.path, paint)
             // Light falls on it from the upper left and leaves at the lower right.
             canvas.save()
