@@ -34,6 +34,10 @@ interface PageBook {
 
     /** Dresses what only the app knows about in [view], the view of [fragment] or of [activity] itself. True if nothing else is to be done to it. */
     fun dress(activity: Activity, fragment: Fragment?, view: View, dresser: Dresser): Boolean = false
+
+    /** The same for the fragments of the system, which older apps still have. What this doesn't dress is left as it is. */
+    @Suppress("DEPRECATION")
+    fun dressOld(activity: Activity, fragment: android.app.Fragment, view: View, dresser: Dresser) = Unit
 }
 
 /** Lets every page of an app wear the theme of the phone, and follow it. */
@@ -70,6 +74,13 @@ object CosmicPages {
             val dresser = Dresser(activity, book)
             dressers[activity] = dresser
             if (activity is FragmentActivity) activity.supportFragmentManager.registerFragmentLifecycleCallbacks(Fragments(dresser), true)
+            @Suppress("DEPRECATION")
+            activity.fragmentManager.registerFragmentLifecycleCallbacks(object : android.app.FragmentManager.FragmentLifecycleCallbacks() {
+                override fun onFragmentViewCreated(manager: android.app.FragmentManager, fragment: android.app.Fragment, view: View, savedInstanceState: Bundle?) =
+                    book.dressOld(activity, fragment, view, dresser)
+
+                override fun onFragmentViewDestroyed(manager: android.app.FragmentManager, fragment: android.app.Fragment) = dresser.forget(fragment.view)
+            }, true)
         }
 
         // It may have finished itself while it was made, and has no content then.

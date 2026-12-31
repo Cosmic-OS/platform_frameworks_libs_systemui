@@ -55,7 +55,7 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 
 /** Puts one activity under the theme's sky: its title on the sky, its groups of settings on glass, and the planet of its page above them. */
-class Dresser internal constructor(private val activity: Activity, private val book: PageBook) {
+class Dresser internal constructor(val activity: Activity, private val book: PageBook) {
     private class Dressed(val list: RecyclerView, val groups: GlassGroups, val page: Page?, val hero: PageHero?)
 
     private val lists = HashMap<Fragment, Dressed>()
@@ -78,7 +78,11 @@ class Dresser internal constructor(private val activity: Activity, private val b
         val window = activity.window
         val content = activity.findViewById<View>(android.R.id.content) ?: return
         // Behind the content and not in it, as pages give that room for the bars of the system.
-        (window.decorView as ViewGroup).addView(sky, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        val decor = window.decorView as ViewGroup
+        decor.addView(sky, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        // Some apps keep the bars of the system clear by giving the whole window room there, but the sky is behind them too.
+        decor.clipToPadding = false
+        decor.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> sky.post(::spread) }
         window.setBackgroundDrawable(ColorDrawable(theme.world.top.toArgb()))
         window.isNavigationBarContrastEnforced = false
         content.background = null
@@ -93,6 +97,14 @@ class Dresser internal constructor(private val activity: Activity, private val b
             // Fragments may have come by then, and dress themselves.
             if (page is ViewGroup) page.doOnLayout { if (activity !is FragmentActivity || activity.supportFragmentManager.fragments.isEmpty()) sheet(page) }
         }
+    }
+
+    private fun spread() {
+        val decor = activity.window.decorView
+        val room = sky.layoutParams as? FrameLayout.LayoutParams ?: return
+        if (room.leftMargin == -decor.paddingLeft && room.topMargin == -decor.paddingTop && room.rightMargin == -decor.paddingRight && room.bottomMargin == -decor.paddingBottom) return
+        room.setMargins(-decor.paddingLeft, -decor.paddingTop, -decor.paddingRight, -decor.paddingBottom)
+        sky.layoutParams = room
     }
 
     internal fun dress(fragment: Fragment, view: View) {
@@ -123,7 +135,11 @@ class Dresser internal constructor(private val activity: Activity, private val b
 
     internal fun forget(fragment: Fragment) {
         lists.remove(fragment)
-        val view = fragment.view as? ViewGroup ?: return
+        forget(fragment.view)
+    }
+
+    internal fun forget(view: View?) {
+        if (view !is ViewGroup) return
         titled.remove(view)
         val gone = view.descendants.toHashSet<View>() + view
         panes.removeAll { it.first in gone }
@@ -169,7 +185,8 @@ class Dresser internal constructor(private val activity: Activity, private val b
 
     // ---- The title
 
-    private fun head(page: View) {
+    /** Puts the bars and titles of [page] on the sky. */
+    fun head(page: View) {
         page.findViewById<View>(com.android.settingslib.collapsingtoolbar.R.id.content_parent)?.background = null
         (page as? ViewGroup)?.descendants?.toList()?.forEach { view ->
             when (view) {
