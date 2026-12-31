@@ -425,7 +425,8 @@ private fun StageClock(look: LockLook, pictures: ScenePictures?, inks: ClockPain
             fit.postTranslate((size.width - pictures.far.width * scale) / 2 + size.width * 0.03f, (size.height - pictures.far.height * scale) / 2 + size.width * 0.05f)
             glass.setLocalMatrix(fit)
         }
-        val worn = if (aside > 0f) asideClock(clock, aside, size, painter.fits(clock, shown, size.width, size.height, ::rested)) else clock
+        val placed = painter.clear(clock, shown, size.width, size.height, CLEAR_TOP * min(size.width, size.height * 0.52f))
+        val worn = if (aside > 0f) asideClock(placed, aside, size, painter.fits(clock, shown, size.width, size.height, ::rested)) else placed
         drawIntoCanvas { canvas ->
             val ink = if (dark > 0f && isSame && look.aod.colour != LockLook.LIGHT) inks.copy(light = inks.of(look.aod.colour)) else inks
             val own = if (isSame) 1 - dark * (1 - look.aod.light) else 1 - (dark * 2f).coerceAtMost(1f)
@@ -465,6 +466,9 @@ private fun rested(clock: LockLook.Clock, moment: Moment, width: Float, height: 
 private const val ASIDE_SIZE = 0.36f
 private const val ASIDE_TOP = 0.16f
 private const val ASIDE_BOTTOM = 0.59f
+
+/** What the status bar takes at the top, in widths of the screen. */
+private const val CLEAR_TOP = 0.11f
 
 /** How much room the clock takes at the top while notifications are below it, in widths of the screen. */
 const val ASIDE_ROOM = 0.66f

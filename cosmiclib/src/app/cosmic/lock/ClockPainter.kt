@@ -107,6 +107,18 @@ class ClockPainter(private val context: Context) {
         return found
     }
 
+    private var cleared: Fit? = null
+
+    /** The clock moved down as far as the lines above it need to stay under [top], where the status bar is. */
+    fun clear(clock: Clock, moment: Moment, width: Float, height: Float, top: Float): Clock {
+        if (clock.dateAt != Place.ABOVE || small(clock, moment).isEmpty()) return clock
+        cleared?.let { if (it.clock == clock && it.digits == moment.hours.length && it.width == width && it.height == height) return it.found }
+        val over = top - bounds(clock, moment, width, height).top
+        val found = if (over > 0f) clock.copy(y = clock.y + over / height) else clock
+        cleared = Fit(clock, moment.hours.length, width, height, found)
+        return found
+    }
+
     /**
      * [thin] goes from 0, as the clock was made, to 1, the hairlines of the always-on display. [glass] is painted inside
      * numerals of glass. [turned] is how far a digit has changed from [before] to [moment].
