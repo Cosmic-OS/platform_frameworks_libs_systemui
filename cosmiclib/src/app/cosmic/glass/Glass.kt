@@ -165,7 +165,7 @@ class Backdrop {
     private companion object {
         /** How many times smaller the blurred sky is, and how wide it is blurred in dp. */
         const val COARSE = 5f
-        const val BLUR = 13f
+        const val BLUR = 10f
     }
 }
 
@@ -175,10 +175,10 @@ class Backdrop {
  * what is behind would swallow the text.
  */
 enum class GlassKind(internal val bend: Float, internal val tint: Float, internal val more: Float, internal val zoom: Float, internal val guard: Float) {
-    CARD(2f, 1f, 0f, 0.02f, 0.26f),
+    CARD(2.1f, 1f, 0f, 0.05f, 0.36f),
     CHIP(2f, 0.5f, 0f, 0.06f, 0.24f),
     SHEET(2f, 1f, 0.12f, 0f, 0.24f),
-    CHOSEN(1.5f, 0f, 0.8f, 0.02f, 0f),
+    CHOSEN(1.8f, 0f, 0.74f, 0.04f, 0f),
 }
 
 /**
@@ -195,7 +195,7 @@ internal fun cornerOf(corner: Float, width: Float, height: Float): Pair<Float, F
 private const val EARLIEST = 1.53f
 
 /**
- * One pane of glass: it bends what is behind it at its edges, frosts it in the middle, catches the light on its rim and
+ * One pane of glass: it bends what is behind it at its edges, is clear in the middle with a breath of frost, catches the light on its rim and
  * mirrors the sky above it, most of all where it is dark behind.
  */
 class GlassPane {
@@ -246,7 +246,7 @@ class GlassPane {
             made = now
             val pale = tint.luminance() > 0.5f
             val shade = if (pale || kind == GlassKind.CHOSEN || kind == GlassKind.SHEET) 1f else 0.8f
-            val fill = ((0.02f + 0.28f * glass + if (pale) 0.3f else 0f) * kind.tint + kind.more).coerceAtMost(0.92f)
+            val fill = ((0.02f + 0.28f * glass + if (pale) 0.1f else 0f) * kind.tint + kind.more).coerceAtMost(0.92f)
             shader.setFloatUniform("uApart", apart, high)
             shader.setFloatUniform("uS", maxOf(fade, 1f))
             shader.setFloatUniform("uR", pad, pad, width, height)
@@ -255,13 +255,18 @@ class GlassPane {
             shader.setFloatUniform("uT", tint.red * shade, tint.green * shade, tint.blue * shade, fill)
             // What is small has little to read on it, and stays clear.
             val small = 1f - ((min(width, height) / density - 60f) / 140f).coerceIn(0f, 1f)
-            val frost = if (kind == GlassKind.CHIP) (0.1f + 0.5f * glass) * (1f - 0.45f * small) else (0.2f + 0.75f * glass) * (1f - 0.2f * small)
+            // Glass is seen through, so it is clear unless somebody wants milk. Only a sheet stands on other text, which must not be read through it.
+            val frost = when (kind) {
+                GlassKind.CHIP -> (0.1f + 0.5f * glass) * (1f - 0.45f * small)
+                GlassKind.SHEET -> 0.2f + 0.5f * glass
+                else -> (0.04f + 0.6f * glass * glass) * (1f - 0.3f * small)
+            }
             shader.setFloatUniform("uF", frost)
             shader.setFloatUniform("uUp", up)
             shader.setFloatUniform("uX", density)
             shader.setFloatUniform("uBend", kind.bend)
             shader.setFloatUniform("uZoom", kind.zoom)
-            shader.setFloatUniform("uGuard", if (pale) 1f else 0f, kind.guard)
+            shader.setFloatUniform("uGuard", if (pale) 1f else 0f, kind.guard * if (pale) 1.35f else 1f)
             shader.setFloatUniform("uL", LIGHT_X, LIGHT_Y)
             shader.setFloatUniform("uP", pressX + pad, pressY + pad, press)
             node.setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader, "sky"))
@@ -327,7 +332,7 @@ half4 main(float2 q) {
     at -= v * near * near * 0.16 * uP.z;
   }
   float small = min(uR.z, uR.w);
-  float w = clamp(small * 0.3, 8.0 * uX, 24.0 * uX);
+  float w = clamp(small * 0.32, 8.0 * uX, 32.0 * uX);
   float t = clamp(1.0 + d / w, 0.0, 1.0);
   float fr = uF * (1.0 - 0.94 * smoothstep(0.1, 0.8, t));
   float3 c;
