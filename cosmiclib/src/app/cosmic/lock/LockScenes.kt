@@ -101,7 +101,7 @@ object LockScenes {
         LockScene(
             "europa", R.string.cosmic_scene_europa, "europa", c(0xF3FAFF), c(0x9FD0EE), LockScene.Life.STILL,
             LockLook(
-                clock = Clock(face = "europa", size = 0.62f, tall = 1.35f, weight = 0.3f, gap = 0.2f, y = 0.3f, fill = Fill.GLASS, hours = argb(0xF3FAFF), minutes = argb(0xF3FAFF), dateSize = 0.2f, dateGap = 0.45f),
+                clock = Clock(face = "europa", size = 0.62f, tall = 1.35f, weight = 0.3f, gap = 0.2f, y = 0.3f, fill = Fill.GLASS, rim = 0.2f, hours = argb(0xF3FAFF), minutes = argb(0xF3FAFF), dateSize = 0.2f, dateGap = 0.45f),
                 dust = Dust.SNOW,
             ),
         ),
