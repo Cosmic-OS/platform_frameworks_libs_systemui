@@ -315,6 +315,12 @@ class ClockPainter(private val context: Context) {
             paint.color = colour
             clock.into?.let { paint.shader = ramp(box, colour, inks.of(it), clock.angle) }
             paint.alpha = (255 * alpha * solid).toInt()
+            // Glass loses its rim here, and with it what made the finest lines of its numerals strong enough.
+            if (clock.fill == Fill.GLASS && clock.rim > 0.01f) {
+                paint.style = Paint.Style.FILL_AND_STROKE
+                paint.strokeJoin = Paint.Join.ROUND
+                paint.strokeWidth = clock.rim * 6f * unit
+            }
             canvas.drawPath(digit.path, paint)
         }
         val rim = if (clock.fill == Fill.OUTLINE) max(clock.rim, 0.12f) else clock.rim
