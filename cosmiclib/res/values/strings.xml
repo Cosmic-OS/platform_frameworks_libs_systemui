@@ -23,4 +23,14 @@
     <string name="cosmic_palette_sunset">Blue sunset</string>
     <string name="cosmic_palette_titan">Titan</string>
     <string name="cosmic_palette_vega">Vega</string>
+
+    <!-- The scenes of the lock screen -->
+    <string name="cosmic_scene_astronaut">Astronaut</string>
+    <string name="cosmic_scene_europa">Ice of Europa</string>
+    <string name="cosmic_scene_hole">Event horizon</string>
+    <string name="cosmic_scene_lyra">Ring of Lyra</string>
+    <string name="cosmic_scene_mars">Mars horizon</string>
+    <string name="cosmic_scene_saturn">Rings of Saturn</string>
+    <string name="cosmic_scene_sun">Sun</string>
+    <string name="cosmic_scene_voyager">Voyager</string>
 </resources>
