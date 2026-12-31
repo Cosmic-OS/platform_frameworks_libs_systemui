@@ -6,6 +6,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.graphics.RectF
@@ -89,7 +91,7 @@ object SceneReader {
     suspend fun read(context: Context, id: String, small: Boolean = false, user: Int? = null): ScenePictures? = withContext(Dispatchers.IO) {
         val scene = LockScenes.byId(id)
         try {
-            val back = decode(if (scene != null) ImageDecoder.createSource(scene.back) else ImageDecoder.createSource(context.contentResolver, own(user, "back")), small)
+            val back = decode(if (scene != null) ImageDecoder.createSource(scene.back) else ImageDecoder.createSource(context.contentResolver, own(user, "back")), small, scene?.turn ?: 0f)
             val front = runCatching {
                 if (scene != null) scene.front.takeIf { it.exists() }?.let { decode(ImageDecoder.createSource(it), small) } else decode(ImageDecoder.createSource(context.contentResolver, own(user, "front")), small)
             }.getOrNull()
@@ -104,10 +106,34 @@ object SceneReader {
         }
     }
 
-    private fun decode(source: ImageDecoder.Source, small: Boolean): Bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-        // A photo can be larger than any screen.
-        val much = if (small) info.size.height / 640f else max(info.size.width / 1600f, info.size.height / 3200f)
-        if (much > 1) decoder.setTargetSize((info.size.width / much).roundToInt(), (info.size.height / much).roundToInt())
+    private fun decode(source: ImageDecoder.Source, small: Boolean, turn: Float = 0f): Bitmap {
+        val read = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            // A photo can be larger than any screen.
+            val much = if (small) info.size.height / 640f else max(info.size.width / 1600f, info.size.height / 3200f)
+            if (much > 1) decoder.setTargetSize((info.size.width / much).roundToInt(), (info.size.height / much).roundToInt())
+            if (turn != 0f) decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        }
+        if (turn == 0f) return read
+        val turned = Bitmap.createBitmap(read.width, read.height, Bitmap.Config.ARGB_8888)
+        android.graphics.Canvas(turned).drawBitmap(read, 0f, 0f, android.graphics.Paint().apply { colorFilter = ColorMatrixColorFilter(turned(turn)) })
+        read.recycle()
+        val kept = turned.copy(Bitmap.Config.HARDWARE, false) ?: return turned
+        turned.recycle()
+        return kept
+    }
+
+    /** Turns every colour by [degrees] and keeps how bright it is. */
+    private fun turned(degrees: Float): ColorMatrix {
+        val c = cos(degrees * PI / 180).toFloat()
+        val s = sin(degrees * PI / 180).toFloat()
+        return ColorMatrix(
+            floatArrayOf(
+                0.213f + c * 0.787f - s * 0.213f, 0.715f - c * 0.715f - s * 0.715f, 0.072f - c * 0.072f + s * 0.928f, 0f, 0f,
+                0.213f - c * 0.213f + s * 0.143f, 0.715f + c * 0.285f + s * 0.140f, 0.072f - c * 0.072f - s * 0.283f, 0f, 0f,
+                0.213f - c * 0.213f - s * 0.787f, 0.715f - c * 0.715f + s * 0.715f, 0.072f + c * 0.928f + s * 0.072f, 0f, 0f,
+                0f, 0f, 0f, 1f, 0f,
+            ),
+        )
     }
 }
 

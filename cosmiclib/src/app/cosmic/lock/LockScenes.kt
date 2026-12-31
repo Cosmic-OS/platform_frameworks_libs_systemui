@@ -26,14 +26,17 @@ class LockScene(
     val accent: Color,
     val life: Life,
     look: LockLook,
+    /** Whose pictures it shows, and how far their colours are turned in degrees. What is grey stays grey. */
+    private val pictures: String = id,
+    val turn: Float = 0f,
 ) {
     /** What moves in it by itself: a surface that boils, a body that floats, air that flows, or nothing. */
     enum class Life { BOIL, FLOAT, FLOW, STILL }
 
     val look: LockLook = look.copy(scene = id)
 
-    val back: File get() = File(FOLDER, "$id/back.webp")
-    val front: File get() = File(FOLDER, "$id/front.webp")
+    val back: File get() = File(FOLDER, "$pictures/back.webp")
+    val front: File get() = File(FOLDER, "$pictures/front.webp")
 
     companion object {
         /** Where the system keeps the pictures. */
@@ -66,6 +69,15 @@ object LockScenes {
                 clock = Clock(size = 0.6f, tall = 1.75f, weight = 0.26f, gap = 0.34f, y = 0.36f, hours = argb(0xFBE3CE), minutes = argb(0xFBE3CE), into = argb(0xD96B3A), fade = 0.25f, dateSize = 0.2f, dateGap = 0.5f),
                 dust = Dust.MOTES,
             ),
+        ),
+        LockScene(
+            "orbit", R.string.cosmic_scene_orbit, "launchpad", c(0xF7F4FC), c(0xB79CF0), LockScene.Life.FLOAT,
+            LockLook(
+                clock = Clock(lines = Lines.TWO, size = 0.45f, tall = 1.05f, weight = 0.3f, gap = 0.3f, lead = 0.18f, y = 0.325f, hours = argb(0xF7F4FC), minutes = argb(0xC4B0F0), dateSize = 0.2f, dateGap = 0.45f),
+                dust = Dust.NONE,
+            ),
+            // The planet of Launchpad's home screen, seen from nearer.
+            pictures = "astronaut", turn = 40f,
         ),
         LockScene(
             "astronaut", R.string.cosmic_scene_astronaut, "launchpad", c(0xF4F6FA), c(0x8FB4E8), LockScene.Life.FLOAT,
