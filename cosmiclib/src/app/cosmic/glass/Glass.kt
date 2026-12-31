@@ -680,6 +680,13 @@ class GlassDrawable(
         canvas.restore()
     }
 
+    /** What is in the view can be cut to the shape of the glass. It has no shadow, which would be seen through it. */
+    override fun getOutline(outline: android.graphics.Outline) {
+        val round = min(corner.value * view.resources.displayMetrics.density, min(bounds.width(), bounds.height()) / 2f)
+        outline.setRoundRect(bounds.left - beyond.left, bounds.top - beyond.top, bounds.right + beyond.right, bounds.bottom + beyond.bottom, round)
+        outline.alpha = 0f
+    }
+
     override fun setAlpha(alpha: Int) = Unit
 
     override fun setColorFilter(filter: android.graphics.ColorFilter?) = Unit
