@@ -99,14 +99,7 @@ class Backdrop {
         }
         sky(kept)
         sharp.endRecording()
-        val w = (width / COARSE).roundToInt()
-        val h = (height / COARSE).roundToInt()
-        soft.setPosition(0, 0, w, h)
-        soft.beginRecording().apply {
-            scale(w / width.toFloat(), h / height.toFloat())
-            drawRenderNode(sharp)
-        }
-        soft.endRecording()
+        soften()
         val blur = BLUR * density / COARSE
         soft.setRenderEffect(RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP))
         canvas.drawRenderNode(sharp)
@@ -114,6 +107,17 @@ class Backdrop {
         // Read without being noticed: a sky that saw its own number change would draw itself for ever.
         Snapshot.withoutReadObservation { version++ }
         watchers.keys.forEach { if (it.isShown) it.postInvalidateOnAnimation() }
+    }
+
+    private fun soften() {
+        val w = (sharp.width / COARSE).roundToInt()
+        val h = (sharp.height / COARSE).roundToInt()
+        soft.setPosition(0, 0, w, h)
+        soft.beginRecording().apply {
+            scale(w / sharp.width.toFloat(), h / sharp.height.toFloat())
+            drawRenderNode(sharp)
+        }
+        soft.endRecording()
     }
 
     fun forget() {
@@ -127,6 +131,8 @@ class Backdrop {
      * wide, is what a pane mirrors: the blurred sky from as far above it as [reach], made small.
      */
     internal fun draw(canvas: Canvas, fromScreen: Matrix, pad: Float, apart: Float, height: Float, up: Float, reach: Float) {
+        // The system drops a picture as soon as nothing on the screen shows it, and the next pane would be black.
+        if (!soft.hasDisplayList()) soften()
         for (blurred in 0..1) {
             canvas.save()
             val left = blurred * apart
