@@ -167,7 +167,7 @@ class Dresser internal constructor(val activity: Activity, private val book: Pag
         lists.values.forEach { dressed ->
             dressed.groups.follow(next)
             dressed.hero?.follow(next)
-            dressed.list.children.forEach { if (dressed.groups.isOnPane(it)) inkOnCard(it) else ink(it) }
+            dressed.list.children.forEach { paint(dressed.groups, it) }
         }
     }
 
@@ -329,7 +329,7 @@ class Dresser internal constructor(val activity: Activity, private val book: Pag
                 row.outlineProvider = null
                 // Pages may add it later.
                 if (hero != null) (list.adapter as? PreferenceGroupAdapter)?.getItem(list.getChildAdapterPosition(row).coerceAtLeast(0))?.takeIf { it.javaClass.simpleName in SAID }?.let { list.post { it.isVisible = false } }
-                if (groups.isOnPane(row)) inkOnCard(row) else ink(row)
+                paint(groups, row)
                 cards(row)
                 aside(list, row)
                 fresh += row
@@ -340,7 +340,7 @@ class Dresser internal constructor(val activity: Activity, private val book: Pag
         // Nothing goes on below the bar at the bottom, where it would not fade.
         list.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> list.clipBounds = Rect(0, 0, list.width, list.height) }
         // Rows that are written anew where they are get their own colours back.
-        list.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> list.children.forEach { if (groups.isOnPane(it)) inkOnCard(it) else ink(it) } }
+        list.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> list.children.forEach { paint(groups, it) } }
         // The planet says the same, and has a ring for it.
         if (hero != null) fragment.preferenceScreen?.let(::unsaid)
         val dressed = Dressed(list, groups, page, hero)
@@ -443,9 +443,21 @@ class Dresser internal constructor(val activity: Activity, private val book: Pag
         }
     }
 
+    /** Rows that were on the sky when they came, and may get a card a moment later. */
+    private val skied = java.util.WeakHashMap<View, Boolean>()
+
+    private fun paint(groups: GlassGroups, row: View) {
+        if (groups.isOnPane(row)) {
+            inkOnCard(row, isCard = skied.remove(row) != null)
+        } else {
+            skied[row] = true
+            ink(row)
+        }
+    }
+
     /** Text in a [row] on a pane. The rows of Settings have a card and its colours themselves, but those of other apps don't. */
-    private fun inkOnCard(row: View) {
-        if (!isBare(row.background) || row.getTag(R.id.cosmic_ink) != null) return
+    private fun inkOnCard(row: View, isCard: Boolean = false) {
+        if (!isCard && !isBare(row.background) || row.getTag(R.id.cosmic_ink) != null) return
         val ink = PageLook.cardInk(activity)
         fun shades(much: Int) = ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()), intArrayOf(ColorUtils.setAlphaComponent(ink, 0x61), ColorUtils.setAlphaComponent(ink, much)))
         when (row) {
@@ -453,7 +465,7 @@ class Dresser internal constructor(val activity: Activity, private val book: Pag
             is TextView -> row.setTextColor(shades(if (row.id == android.R.id.title) 0xFF else 0xAD))
             is ImageView -> if (row.id == android.R.id.icon || isSign(row)) row.imageTintList = shades(0xAD)
             is RecyclerView -> Unit
-            is ViewGroup -> row.children.forEach(::inkOnCard)
+            is ViewGroup -> row.children.forEach { inkOnCard(it) }
         }
     }
 
