@@ -22,11 +22,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +62,7 @@ import app.cosmic.lock.LockLook.Dust
 import app.cosmic.lock.LockLook.Fill
 import app.cosmic.lock.LockLook.Style
 import app.cosmic.sky.coarse
+import app.cosmic.sky.smooth
 import app.cosmic.world.Hero
 import app.cosmic.world.PhoneTheme
 import app.cosmic.world.drawAwayGas
@@ -179,7 +180,14 @@ class StageState(
     val away: () -> Float = { 0f },
     /** How far everything is moved on the always-on display, in pixels, to spare the screen. */
     val shift: () -> Offset = { Offset.Zero },
-)
+) {
+    /** How solid the place itself still is. What stands in it goes at once, but home needs a moment to arrive below. */
+    val held: Float get() = 1 - smooth(HOLD, 1f, leave())
+
+    private companion object {
+        const val HOLD = 0.74f
+    }
+}
 
 /**
  * The lock screen itself: something far away, the clock, and something near. The same stage is the always-on display, whose
@@ -228,7 +236,7 @@ fun LockStage(
                 scaleY = near
                 translationX = -lean.x * worn.sway * size.width * 0.022f + state.shift().x
                 translationY = lean.y * worn.sway * size.width * 0.022f + state.shift().y
-                alpha = shade(state.doze()) * (1 - worn.dim * 0.8f * (1 - state.doze())) * (1 - gone)
+                alpha = shade(state.doze()) * (1 - worn.dim * 0.8f * (1 - state.doze())) * state.held
             }.then(if (worn.blur > 0.01f) Modifier.blur((worn.blur * 40).dp) else Modifier),
         ) {
             if (picture != null) {
@@ -261,8 +269,8 @@ fun LockStage(
                         }
                         translationX = x
                         translationY = y
-                        alpha = 1 - gone
-                        // It goes dark but never clear: what is behind it was only made up.
+                        // What is behind it was only made up, so it goes together with that, and dark but never clear.
+                        alpha = state.held
                         if (frontShade() > 0.01f || worn.dye > 0.01f) compositingStrategy = CompositingStrategy.Offscreen
                     },
                 ) {
