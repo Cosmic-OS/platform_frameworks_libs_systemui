@@ -8,6 +8,9 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
 import android.view.View
+import android.view.ViewGroup
+import android.widget.AbsListView
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -35,6 +38,11 @@ object AppLook {
     /** The letters of the theme's clock. */
     @JvmStatic fun typeface(dresser: Dresser, view: View): Typeface = PageLook.typeface(view.context, dresser.theme)
 
+    /** The same for small keys, on which the finest letters would be lost. */
+    @JvmStatic
+    fun keyface(dresser: Dresser, view: View): Typeface =
+        if (dresser.theme.face.run { optical != null || weight < 300 }) PageLook.body(view.context) else typeface(dresser, view)
+
     /** Keeps [dress] in step with the theme for as long as [view] is there. */
     @JvmStatic fun wear(dresser: Dresser, view: View, dress: Runnable) = dresser.wear(view, dress::run)
 
@@ -55,6 +63,24 @@ object AppLook {
         val tint = if (kind == GlassKind.CHOSEN) dresser.theme.accent else PageLook.tint(view.context, dresser.theme)
         view.background = PageLook.glass(view, behind ?: dresser.sky.backdrop, dresser.theme, corner.dp, kind, tint)
         view.setPadding(l, t, r, b)
+    }
+
+    /** Puts a whole [list], or anything else that is one page, on one card. The card is only as high as it has to be if it [wraps]. */
+    @JvmStatic
+    @JvmOverloads
+    fun sheet(dresser: Dresser, list: View, wraps: Boolean = false) {
+        val side = (12 * list.resources.displayMetrics.density).toInt()
+        (list.layoutParams as? ViewGroup.MarginLayoutParams)?.let {
+            it.setMargins(side, maxOf(it.topMargin, side / 2), side, side)
+            if (wraps) {
+                it.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                (it as? LinearLayout.LayoutParams)?.weight = 0f
+            }
+            list.layoutParams = it
+        }
+        list.clipToOutline = true
+        (list as? AbsListView)?.cacheColorHint = 0
+        glass(dresser, list, PageLook.CORNER.value)
     }
 
     /** A title in the letters of the theme, on the sky. [size] is what it would be in the letters of the system. */

@@ -17,6 +17,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.ViewTreeObserver
 import android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
 import android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
 import android.widget.Button
@@ -166,7 +167,7 @@ class Dresser internal constructor(val activity: Activity, private val book: Pag
         lists.values.forEach { dressed ->
             dressed.groups.follow(next)
             dressed.hero?.follow(next)
-            dressed.list.children.forEach(::ink)
+            dressed.list.children.forEach { if (dressed.groups.isOnPane(it)) inkOnCard(it) else ink(it) }
         }
     }
 
@@ -246,7 +247,7 @@ class Dresser internal constructor(val activity: Activity, private val book: Pag
         bar.overflowIcon?.mutate()?.setTint(ink)
         if (bar.navigationIcon != null) bar.navigationIcon = back(ink)
         bar.doOnLayout { bar.children.filterIsInstance<ImageButton>().forEach(::round) }
-        tools(bar)
+        tools(bar, { bar.title }) { bar.overflowIcon }
     }
 
     private fun toolbar(bar: SupportToolbar) = wear(bar) {
@@ -257,7 +258,7 @@ class Dresser internal constructor(val activity: Activity, private val book: Pag
         bar.overflowIcon?.mutate()?.setTint(ink)
         if (bar.navigationIcon != null) bar.navigationIcon = back(ink)
         bar.doOnLayout { bar.children.filterIsInstance<ImageButton>().forEach(::round) }
-        tools(bar)
+        tools(bar, { bar.title }) { bar.overflowIcon }
     }
 
     private fun back(ink: Int) = activity.getDrawable(R.drawable.cosmic_back)?.mutate()?.apply { setTint(ink) }
@@ -277,11 +278,21 @@ class Dresser internal constructor(val activity: Activity, private val book: Pag
     }
 
     /** What pages add to the bar later stands on the sky too. */
-    private fun tools(bar: ViewGroup) {
+    private fun tools(bar: ViewGroup, title: () -> CharSequence?, more: () -> Drawable?) {
         if (bar.getTag(R.id.cosmic_ink) != null) return
         bar.setTag(R.id.cosmic_ink, true)
         bar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             val ink = theme.ink.toArgb()
+            more()?.mutate()?.setTint(ink)
+            bar.children.filterIsInstance<TextView>().firstOrNull { it.text.isNotEmpty() && it.text.toString() == title()?.toString() }?.typeface = PageLook.typeface(activity, theme)
+            bar.descendants.filter { it is android.widget.SearchView || it is androidx.appcompat.widget.SearchView }.flatMap { (it as ViewGroup).descendants }.forEach { part ->
+                if (part is EditText) {
+                    part.setTextColor(ink)
+                    part.setHintTextColor(theme.muted.toArgb())
+                } else if (part is ImageView) {
+                    part.imageTintList = ColorStateList.valueOf(ink)
+                }
+            }
             bar.descendants.filterIsInstance<TextView>().filter { it !is EditText && it !is com.google.android.material.button.MaterialButton }.forEach { item ->
                 if (item.currentTextColor != ink && item.background !is ColorDrawable) item.setTextColor(ink)
                 item.compoundDrawables.forEach { it?.setTint(ink) }
@@ -305,16 +316,23 @@ class Dresser internal constructor(val activity: Activity, private val book: Pag
         list.clipToPadding = false
         list.isVerticalFadingEdgeEnabled = true
         list.setFadingEdgeLength((22 * density).toInt())
+        // Rows get their room once they have a place, and are laid out again before anybody sees them.
+        val fresh = mutableSetOf<View>()
+        beforeFrames(list) {
+            val moved = fresh.count { it.isAttachedToWindow && groups.room(it) }
+            fresh.clear()
+            moved == 0
+        }
         list.addOnChildAttachStateChangeListener(object : RecyclerView.OnChildAttachStateChangeListener {
             override fun onChildViewAttachedToWindow(row: View) {
                 // Rows are cut to the shape of what is behind them. That is the pane of the group here, and the row itself has no shape.
                 row.outlineProvider = null
                 // Pages may add it later.
                 if (hero != null) (list.adapter as? PreferenceGroupAdapter)?.getItem(list.getChildAdapterPosition(row).coerceAtLeast(0))?.takeIf { it.javaClass.simpleName in SAID }?.let { list.post { it.isVisible = false } }
-                ink(row)
+                if (groups.isOnPane(row)) inkOnCard(row) else ink(row)
                 cards(row)
                 aside(list, row)
-                row.doOnLayout { groups.room(row) }
+                fresh += row
             }
 
             override fun onChildViewDetachedFromWindow(row: View) = Unit
@@ -322,7 +340,7 @@ class Dresser internal constructor(val activity: Activity, private val book: Pag
         // Nothing goes on below the bar at the bottom, where it would not fade.
         list.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> list.clipBounds = Rect(0, 0, list.width, list.height) }
         // Rows that are written anew where they are get their own colours back.
-        list.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> list.children.forEach(::ink) }
+        list.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> list.children.forEach { if (groups.isOnPane(it)) inkOnCard(it) else ink(it) } }
         // The planet says the same, and has a ring for it.
         if (hero != null) fragment.preferenceScreen?.let(::unsaid)
         val dressed = Dressed(list, groups, page, hero)
@@ -359,6 +377,17 @@ class Dresser internal constructor(val activity: Activity, private val book: Pag
         read(dressed)
     }
 
+    /** Asks [look] before every frame for as long as [view] is there. The frame is given up if it says no. */
+    private fun beforeFrames(view: View, look: () -> Boolean) {
+        val watch = ViewTreeObserver.OnPreDrawListener(look)
+        if (view.isAttachedToWindow) view.viewTreeObserver.addOnPreDrawListener(watch)
+        view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = v.viewTreeObserver.addOnPreDrawListener(watch)
+
+            override fun onViewDetachedFromWindow(v: View) = v.viewTreeObserver.removeOnPreDrawListener(watch)
+        })
+    }
+
     private fun unsaid(group: PreferenceGroup) {
         (0 until group.preferenceCount).map(group::getPreference).forEach {
             if (it is PreferenceGroup) unsaid(it) else if (it.javaClass.simpleName in SAID) it.isVisible = false
@@ -378,9 +407,10 @@ class Dresser internal constructor(val activity: Activity, private val book: Pag
     /** Whether [paint] shows nothing until it is touched. */
     private fun isBare(paint: Drawable?): Boolean = when (paint) {
         null -> true
-        is RippleDrawable -> (0 until paint.numberOfLayers).all { paint.getId(it) == android.R.id.mask }
+        is RippleDrawable -> (0 until paint.numberOfLayers).all { paint.getId(it) == android.R.id.mask || isBare(paint.getDrawable(it)) }
         is ColorDrawable -> paint.alpha == 0
-        else -> false
+        // A ring around what the keyboard is at.
+        else -> paint.javaClass.simpleName == "FocusRingDrawable"
     }
 
     /** Whether there is no card between [part] and the sky. */
@@ -410,6 +440,20 @@ class Dresser internal constructor(val activity: Activity, private val book: Pag
             }
             is RecyclerView, is AppBarLayout -> Unit
             is ViewGroup -> row.children.forEach(::ink)
+        }
+    }
+
+    /** Text in a [row] on a pane. The rows of Settings have a card and its colours themselves, but those of other apps don't. */
+    private fun inkOnCard(row: View) {
+        if (!isBare(row.background) || row.getTag(R.id.cosmic_ink) != null) return
+        val ink = PageLook.cardInk(activity)
+        fun shades(much: Int) = ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()), intArrayOf(ColorUtils.setAlphaComponent(ink, 0x61), ColorUtils.setAlphaComponent(ink, much)))
+        when (row) {
+            is Button, is EditText -> Unit
+            is TextView -> row.setTextColor(shades(if (row.id == android.R.id.title) 0xFF else 0xAD))
+            is ImageView -> if (row.id == android.R.id.icon || isSign(row)) row.imageTintList = shades(0xAD)
+            is RecyclerView -> Unit
+            is ViewGroup -> row.children.forEach(::inkOnCard)
         }
     }
 

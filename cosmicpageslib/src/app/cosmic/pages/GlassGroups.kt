@@ -114,17 +114,29 @@ class GlassGroups(private val list: RecyclerView, private val backdrop: Backdrop
         return at >= 0 && (list.adapter as? PreferenceGroupAdapter)?.getItem(at) is PreferenceCategory
     }
 
-    /** Gives what is in [row] room beside the edges of its pane, if the app has not done that itself. */
-    fun room(row: View) {
+    /** Whether there will be a pane behind [row], which may not have its place yet. */
+    fun isOnPane(row: View) = row.background != null && !isHeading(row)
+
+    /** Gives what is in [row] room beside the edges of its pane, if the app has not done that itself. True if it had to. */
+    fun room(row: View): Boolean {
         val rtl = row.layoutDirection == View.LAYOUT_DIRECTION_RTL
         val parts = listOf(android.R.id.icon, android.R.id.title).mapNotNull { row.findViewById<View>(it) }.filter { it.isShown && it.width > 0 }
-        if (parts.isEmpty() || row.width == 0) return
+        if (parts.isEmpty() || row.width == 0) return false
         val edge = (EDGE * density).toInt()
         val beside = if (row.left < edge && row.right > list.width - edge) edge else 0
         val now = parts.minOf { startIn(it, row, rtl) }
-        if (now >= beside + 8 * density) return
-        val more = (beside + (if (isHeading(row)) 4 else 18) * density - now).toInt()
-        row.setPaddingRelative(row.paddingStart + more, row.paddingTop, maxOf(row.paddingEnd, (beside + 18 * density).toInt()), row.paddingBottom)
+        val least = beside + 8 * density
+        val start = if (now >= least) 0 else (beside + (if (isHeading(row)) 4 else 18) * density - now).toInt()
+        // Switches stand at the end, and texts reach as far as what they are in.
+        val ends = listOfNotNull(
+            row.findViewById<View>(android.R.id.widget_frame)?.takeIf { it.isShown && it.width > 0 }?.let { row.width - startIn(it, row, false) - it.width to startIn(it, row, false) },
+            (row.findViewById<View>(android.R.id.title)?.parent as? View)?.takeIf { it !== row && it.isShown }?.let { row.width - startIn(it, row, false) - it.width + it.paddingRight to startIn(it, row, false) + it.paddingLeft },
+        ).map { if (rtl) it.second else it.first }
+        val far = ends.minOrNull() ?: row.paddingEnd.toFloat()
+        val end = if (far >= least) 0 else (beside + 18 * density - far).toInt()
+        if (start == 0 && end == 0) return false
+        row.setPaddingRelative(row.paddingStart + start, row.paddingTop, row.paddingEnd + end, row.paddingBottom)
+        return true
     }
 
     private fun pane(index: Int, canvas: Canvas) {

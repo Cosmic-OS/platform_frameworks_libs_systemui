@@ -111,6 +111,8 @@ class SkyView(context: Context) : View(context) {
         val hour = hour
         backdrop.record(canvas, this, width, height, resources.displayMetrics.density) { sky ->
             if (sky.isHardwareAccelerated) drawGas(sky, hour) else draw(sky) { drawAwayGas(theme, time, hour) }
+            // The desert is so bright by day that pale text would be lost on it.
+            if (theme.world.dunes) sky.drawColor(VEIL)
             val planet = planet
             draw(sky) { drawAwayWorld(theme, time, hour, hero = at, planet = planet == null) }
             if (planet != null) draw(sky) { drawPlanet(planet, wide) }
@@ -160,6 +162,7 @@ class SkyView(context: Context) : View(context) {
 
     companion object {
         private const val FRAME = 32L
+        private const val VEIL = 0x4A2A1613
         private const val MOVES_FOR = 30_000L
 
         /** One clock for all pages, so that the sky goes on from one to the next. */
