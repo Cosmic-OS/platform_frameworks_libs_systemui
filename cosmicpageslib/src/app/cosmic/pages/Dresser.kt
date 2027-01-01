@@ -50,6 +50,7 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager.widget.ViewPager
 import androidx.viewpager2.widget.ViewPager2
 import app.cosmic.glass.GlassKind
+import app.cosmic.views.Segments
 import app.cosmic.world.PhoneTheme
 import com.google.android.material.appbar.AppBarLayout
 import com.google.android.material.appbar.CollapsingToolbarLayout
@@ -464,7 +465,8 @@ class Dresser internal constructor(val activity: Activity, private val book: Pag
         val ink = PageLook.cardInk(activity)
         fun shades(much: Int) = ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()), intArrayOf(ColorUtils.setAlphaComponent(ink, 0x61), ColorUtils.setAlphaComponent(ink, much)))
         when (row) {
-            is Button, is EditText -> Unit
+            // What is chosen lies on the accent, and has a colour for that.
+            is Button, is EditText, is Segments -> Unit
             is TextView -> row.setTextColor(shades(if (row.id == android.R.id.title) 0xFF else 0xAD))
             is ImageView -> if (row.id == android.R.id.icon || isSign(row)) row.imageTintList = shades(0xAD)
             is RecyclerView -> Unit
@@ -591,6 +593,8 @@ class Dresser internal constructor(val activity: Activity, private val book: Pag
         val at = list.getChildAdapterPosition(row)
         if (at !in 0..3 || row.background != null || lists.values.any { it.list === list && it.hero != null }) return
         if (row !is ViewGroup || row.descendants.none { it is TextView && it.isVisible && it.text.length > LONG }) return
+        // Neither does what a page has made for the top of itself.
+        if (row.descendants.any { it.getTag(R.id.cosmic_ink) != null }) return
         fun move() {
             val room = (PageLook.PLANET * density).toInt()
             if (row.paddingEnd >= room || row.getTag(R.id.cosmic_aside) != null) return
