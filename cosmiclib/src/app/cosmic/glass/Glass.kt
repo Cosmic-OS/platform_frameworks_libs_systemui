@@ -89,6 +89,21 @@ class Backdrop {
     fun record(canvas: Canvas, from: View, width: Int, height: Int, density: Float, under: Backdrop? = null, sky: (Canvas) -> Unit) {
         if (!canvas.isHardwareAccelerated || width <= 0 || height <= 0) return sky(canvas)
         from.getLocationOnScreen(place)
+        keep(width, height, density, under, sky)
+        canvas.drawRenderNode(sharp)
+        tell()
+    }
+
+    /** Keeps something else as what is behind glass, without drawing it: [sky] is at [x] and [y] on the screen. */
+    fun hold(x: Int, y: Int, width: Int, height: Int, density: Float, sky: (Canvas) -> Unit) {
+        if (width <= 0 || height <= 0) return
+        place[0] = x
+        place[1] = y
+        keep(width, height, density, null, sky)
+        tell()
+    }
+
+    private fun keep(width: Int, height: Int, density: Float, under: Backdrop?, sky: (Canvas) -> Unit) {
         sharp.setPosition(0, 0, width, height)
         val kept = sharp.beginRecording()
         if (under != null && under.isReady) {
@@ -102,8 +117,10 @@ class Backdrop {
         soften()
         val blur = BLUR * density / COARSE
         soft.setRenderEffect(RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP))
-        canvas.drawRenderNode(sharp)
         isReady = true
+    }
+
+    private fun tell() {
         // Read without being noticed: a sky that saw its own number change would draw itself for ever.
         Snapshot.withoutReadObservation { version++ }
         watchers.keys.forEach { if (it.isShown) it.postInvalidateOnAnimation() }
