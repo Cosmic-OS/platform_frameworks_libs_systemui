@@ -337,8 +337,8 @@ class AstronautView(context: Context) : TextureView(context), TextureView.Surfac
         /** How the suit was baked: a head, then the corners, then the triangles. */
         const val HEAD = 16
         const val STRIDE = 24
-        const val DISTANCE = 5.4f
-        const val LOW = -0.12f
+        const val DISTANCE = 6.2f
+        const val LOW = 0.06f
 
         const val CLOTH_V = """#version 300 es
 layout(location = 0) in vec3 aPlace;
