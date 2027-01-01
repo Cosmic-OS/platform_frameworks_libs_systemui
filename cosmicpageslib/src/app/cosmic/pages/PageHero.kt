@@ -2,9 +2,12 @@ package app.cosmic.pages
 
 import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.RadialGradient
 import android.graphics.Rect
+import android.graphics.Shader
 import android.os.SystemClock
 import android.text.Layout
 import android.text.StaticLayout
@@ -44,6 +47,8 @@ class GlobeView(context: Context) : View(context) {
     private val scope = CanvasDrawScope()
     private var turned = 1.2f
     private var drawnAt = 0L
+    private val fade = Paint().apply { blendMode = BlendMode.DST_IN }
+    private var fadeFor = 0
 
     init {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -65,11 +70,23 @@ class GlobeView(context: Context) : View(context) {
         val around = when {
             globe.ring != null -> 1f / (globe.ring!!.outer * 1.05f)
             globe.kind == Globe.Kind.ECLIPSE -> 0.5f
+            globe.kind == Globe.Kind.HOLE -> 0.4f
             else -> 0.86f
         }
         val r = radius?.times(density) ?: (minOf(width, height) / 2f * around)
+        // Its light goes on for longer than there is room, and ends softly.
+        val fades = radius == null && globe.kind == Globe.Kind.HOLE
+        if (fades) canvas.saveLayer(null, null)
         scope.draw(Density(density), LayoutDirection.Ltr, ComposeCanvas(canvas), Size(width.toFloat(), height.toFloat())) {
             globe(globe, Offset(size.width / 2, size.height / 2), r, spin = turned)
+        }
+        if (fades) {
+            if (width != fadeFor || fade.shader == null) {
+                fadeFor = width
+                fade.shader = RadialGradient(width / 2f, height / 2f, minOf(width, height) / 2f, intArrayOf(-1, -1, 0), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+            }
+            canvas.drawPaint(fade)
+            canvas.restore()
         }
         if (pace > 0 && ValueAnimator.areAnimatorsEnabled()) postInvalidateDelayed(40)
     }
