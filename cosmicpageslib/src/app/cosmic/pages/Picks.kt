@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.res.TypedArray
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.util.AttributeSet
 import android.view.Gravity
 import android.view.View
@@ -15,8 +17,18 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.TextView
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Dp
 import androidx.preference.Preference
 import androidx.preference.PreferenceViewHolder
 import app.cosmic.core.Globe
@@ -256,5 +268,40 @@ class GlassDialogBuilder(context: Context) : MaterialAlertDialogBuilder(context)
     private companion object {
         /** In dp. */
         const val SIDE = 8
+    }
+}
+
+/** The glass of the system's dialogs behind a dialog or a menu that is made with Compose. It frosts what is behind its window. */
+fun Modifier.systemGlass(corner: Dp): Modifier = this then SystemGlass(corner)
+
+private data class SystemGlass(val corner: Dp) : ModifierNodeElement<SystemGlassNode>() {
+    override fun create() = SystemGlassNode(corner)
+
+    override fun update(node: SystemGlassNode) {
+        node.corner = corner
+        node.invalidateDraw()
+    }
+}
+
+private class SystemGlassNode(var corner: Dp) : Modifier.Node(), DrawModifierNode, CompositionLocalConsumerModifierNode {
+    private var glass: GradientDrawable? = null
+    private var isNight = false
+
+    override fun ContentDrawScope.draw() {
+        // That of the dialog's own window, which the frost belongs to.
+        val view = currentValueOf(LocalView)
+        val night = PageLook.isNight(view.context)
+        if (glass?.callback !== view || isNight != night) {
+            // The system's has room round it, for a window.
+            glass = (ColourDialog.glass(view.context) as? InsetDrawable)?.drawable?.mutate() as? GradientDrawable
+            glass?.callback = view
+            isNight = night
+        }
+        glass?.let {
+            it.cornerRadius = corner.toPx()
+            it.setBounds(0, 0, size.width.toInt(), size.height.toInt())
+            it.draw(drawContext.canvas.nativeCanvas)
+        }
+        drawContent()
     }
 }
