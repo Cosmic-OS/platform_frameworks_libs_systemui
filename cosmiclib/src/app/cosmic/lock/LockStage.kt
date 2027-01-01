@@ -245,7 +245,7 @@ fun LockStage(
             }.then(if (worn.blur > 0.01f) Modifier.blur((worn.blur * 40).dp) else Modifier),
         ) {
             if (picture != null) {
-                Living(picture.back, scene?.life ?: LockScene.Life.STILL) { time }
+                Living(picture.back, scene?.life?.behind ?: LockScene.Life.STILL) { time }
                 if (night != null) Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = fallen() }) { cover(night) }
             } else if (scene != null) {
                 Sky(theme) { time }
@@ -342,13 +342,13 @@ private fun DrawScope.cover(picture: ImageBitmap, tint: Color? = null, mode: Ble
     }
 }
 
-/** A picture that lives: a surface that boils, or air that drifts. */
-private const val ALIVE = """
+/** What every living picture knows. [uSun] is the middle of the sun, and [uRound] how large it is, if it shows one. */
+private const val LIVING = """
 uniform shader uPicture;
 uniform float2 uSize;
 uniform float uTime;
-uniform float uMuch;
-uniform float uBoil;
+uniform float2 uSun;
+uniform float uRound;
 
 float hash(float2 p) {
     p = fract(p * float2(123.34, 456.21));
@@ -363,25 +363,130 @@ float noise(float2 p) {
     return mix(mix(hash(i), hash(i + float2(1.0, 0.0)), f.x), mix(hash(i + float2(0.0, 1.0)), hash(i + float2(1.0, 1.0)), f.x), f.y);
 }
 
+"""
+
+/** Air that drifts. */
+private const val DRIFT = """
 half4 main(float2 at) {
     float2 p = at / uSize.x;
-    float boil = uTime * 0.16;
-    float2 one = float2(noise(p * 9.0 + float2(boil, 0.0)), noise(p * 9.0 + float2(7.3, -boil))) - 0.5;
-    float2 two = float2(noise(p * 23.0 + float2(-boil, 3.1)), noise(p * 23.0 + float2(boil, 5.7))) - 0.5;
     float2 wind = float2(noise(p * float2(2.2, 7.0) - float2(uTime * 0.05, 0.0)), 0.5) - 0.5;
-    float2 move = mix(wind * 1.6, one + two * 0.45, uBoil) * uMuch * uSize.x;
-    half4 seen = uPicture.eval(at + move);
+    return uPicture.eval(at + wind * 0.0096 * uSize.x);
+}
+"""
+
+/** The surface of a sun: gas that flows round in cells and flickers. */
+private const val BOILING = """
+half4 main(float2 at) {
+    float2 p = at / uSize.x;
+    float slow = uTime * 0.03;
+    // Gas flows round in cells, so it goes along the edges of a cloud and not across them.
+    float2 c = p * 7.0 + float2(slow, -slow);
+    float n = noise(c);
+    float2 flow = float2(noise(c + float2(0.0, 0.12)) - n, n - noise(c + float2(0.12, 0.0))) * 8.0;
+    c = p * 19.0 - float2(slow, slow) * 2.0;
+    n = noise(c);
+    flow += float2(noise(c + float2(0.0, 0.12)) - n, n - noise(c + float2(0.12, 0.0))) * 3.2;
+    // At the edge of the sun it stays inside.
+    float deep = 1.0 - length(at - uSun) / uRound;
+    flow *= smoothstep(0.0, 0.12, deep) * 0.030 * uSize.x;
+    // Two pictures of the same flow take turns, so that it never has to go back.
+    float one = fract(uTime * 0.07);
+    float two = fract(uTime * 0.07 + 0.5);
+    half4 a = uPicture.eval(at - flow * (one - 0.5));
+    half4 b = uPicture.eval(at - flow * (two - 0.5));
+    half4 seen = mix(a, b, half(abs(one * 2.0 - 1.0)));
     float light = dot(seen.rgb, half3(0.299, 0.587, 0.114));
-    float glow = (noise(p * 6.0 + float2(uTime * 0.11, uTime * 0.07)) - 0.5) * 0.28 * uBoil;
-    return half4(seen.rgb * (1.0 + glow * light), seen.a);
+    float beat = noise(p * 6.0 + float2(uTime * 0.11, uTime * 0.07)) - 0.5 + 0.7 * (noise(p * 15.0 + float2(-uTime * 0.17, uTime * 0.21)) - 0.5);
+    return half4(seen.rgb * half(1.0 + beat * (0.25 + 1.1 * light) * smoothstep(0.01, 0.14, deep)), seen.a);
+}
+"""
+
+/** What is around a sun: heat that shimmers, gas that streams away, and loops of it that rise from the edge and fall apart. */
+private const val CORONA = """
+float cloud(float2 p) {
+    return noise(p) * 0.55 + noise(p * 2.03 + 17.1) * 0.29 + noise(p * 4.11 + 5.3) * 0.16;
+}
+
+// Wisps with soft edges and brighter hearts.
+float wisps(float2 p) {
+    float t = smoothstep(0.42, 0.78, cloud(p));
+    return t * (0.55 + 0.45 * t);
+}
+
+half4 main(float2 at) {
+    float2 from = at - uSun;
+    float far = length(from);
+    float high = far / uRound - 1.0;
+    if (high < -0.03 || high > 0.45) return uPicture.eval(at);
+    float along = atan(from.x, -from.y);
+    float up = max(high, 0.0);
+    float close = exp(-up * 16.0);
+
+    // Heat bends the light that comes from just above the edge.
+    float2 dir = from / far;
+    float shake = noise(float2(along * 46.0, up * 34.0 - uTime * 0.9)) - 0.5;
+    float swell = noise(float2(along * 9.0 + uTime * 0.05, uTime * 0.13)) - 0.5;
+    float lift = (shake * 0.008 + swell * 0.02) * close;
+    half4 seen = uPicture.eval(at - dir * lift * uRound);
+
+    // Gas streams away from the edge, higher in some places than in others.
+    float bend = cloud(float2(along * 6.0 + uTime * 0.02, up * 7.0 - uTime * 0.06)) - 0.5;
+    float tall = 0.035 + 0.17 * pow(noise(float2(along * 4.6 + 3.0, uTime * 0.035)), 2.2);
+    float reach = clamp(1.0 - up / tall, 0.0, 1.0);
+    float2 q = float2(along * 30.0 + bend * 7.0 * (0.3 + up * 6.0), up * 9.0 - uTime * 0.2);
+    float gas = wisps(q) * reach * reach * 1.15;
+    float veil = cloud(float2(along * 15.0 + bend * 5.0, up * 6.0 - uTime * 0.09));
+    veil = max(veil - 0.36, 0.0) * exp(-up * 9.0) * 1.1;
+
+    // Loops of glowing gas that stand on the edge, grow for a while and fall apart.
+    float loops = 0.0;
+    for (int i = 0; i < 3; i++) {
+        if (up >= 0.16) break;
+        float n = float(i);
+        float turn = uTime / (31.0 + n * 9.0) + n * 0.37;
+        float age = fract(turn);
+        float seed = hash(float2(floor(turn) + 3.0, n * 7.0 + 1.0));
+        float here = -0.5 + (n + 0.15 + 0.7 * seed) * 0.34;
+        float grown = smoothstep(0.0, 0.55, age);
+        float wide = (0.035 + 0.045 * seed) * (0.65 + 0.35 * grown);
+        float top = (0.035 + 0.075 * hash(float2(seed, n))) * grown;
+        float2 l = float2((along - here) / wide, up / max(top, 0.001));
+        // It leans, and the gas in it is never at rest.
+        l.x += l.y * (seed - 0.5) * 0.7 + (noise(float2(up * 38.0 + n, uTime * 0.21 + n * 5.0)) - 0.5) * 0.4;
+        float away = length(l);
+        float across = away - 0.92;
+        float turned = atan(l.x, l.y);
+        float strand = cloud(float2(turned * 2.4 + uTime * (seed > 0.5 ? 0.35 : -0.35), away * 11.0 + n * 9.0));
+        float arch = exp(-across * across * (across > 0.0 ? 45.0 : 16.0));
+        loops += arch * smoothstep(0.3, 0.75, strand) * smoothstep(0.0, 0.2, age) * (1.0 - smoothstep(0.55, 1.0, age));
+    }
+
+    float heat = (gas + veil + loops * 1.1) * smoothstep(-0.03, 0.004, high);
+    half3 glow = half3(half(1.0), half(0.36), half(0.12)) * half(min(heat, 1.0)) + half3(half(0.25), half(0.42), half(0.3)) * half(clamp(heat - 0.45, 0.0, 1.0));
+    return half4(1.0 - (1.0 - seen.rgb) * (1.0 - min(glow, 1.0)), seen.a);
 }
 """
 
 /** A picture of a scene that can be drawn anywhere, and lives as its scene does. */
 class LivingPicture(val image: ImageBitmap, private val life: LockScene.Life = LockScene.Life.STILL) {
-    private val shader = if (life != LockScene.Life.BOIL && life != LockScene.Life.FLOW) null else runCatching { RuntimeShader(ALIVE) }.getOrNull()
+    private val shader = when (life) {
+        LockScene.Life.BOIL -> BOILING
+        LockScene.Life.BURN -> CORONA
+        LockScene.Life.FLOW -> DRIFT
+        else -> null
+    }?.let { code ->
+        runCatching { RuntimeShader(LIVING + code) }.onFailure { Log.w("LivingPicture", "$life stands still", it) }.getOrNull()
+    }
     private val source = if (shader == null) null else BitmapShader(image.asAndroidBitmap(), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
     private val fit = Matrix()
+
+    private companion object {
+        /** In widths of the picture. */
+        const val SUN = 0.8f
+
+        /** In heights of the picture. */
+        const val SUN_TOP = 0.485f
+    }
 
     /** Fills all there is to draw on, as the lock screen does. */
     fun fill(scope: DrawScope, time: Float, filter: ColorFilter? = null) = with(scope) {
@@ -393,8 +498,10 @@ class LivingPicture(val image: ImageBitmap, private val life: LockScene.Life = L
         shader.setInputShader("uPicture", source)
         shader.setFloatUniform("uSize", size.width, size.height)
         shader.setFloatUniform("uTime", time)
-        shader.setFloatUniform("uMuch", if (life == LockScene.Life.BOIL) 0.012f else 0.006f)
-        shader.setFloatUniform("uBoil", if (life == LockScene.Life.BOIL) 1f else 0f)
+        // Where the sun is in both of its pictures.
+        val round = SUN * image.width * scale
+        shader.setFloatUniform("uSun", size.width / 2, size.height / 2 + (SUN_TOP - 0.5f) * image.height * scale + round)
+        shader.setFloatUniform("uRound", round)
         drawRect(ShaderBrush(shader), colorFilter = filter)
     }
 }

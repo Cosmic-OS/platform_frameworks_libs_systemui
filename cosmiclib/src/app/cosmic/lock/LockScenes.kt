@@ -32,8 +32,13 @@ class LockScene(
     /** The colour of letters on the always-on display, for a bright scene whose [light] is dark. It has a picture of its night. */
     val inkByNight: Color? = null,
 ) {
-    /** What moves in it by itself: a surface that boils, a body that floats, air that flows, or nothing. */
-    enum class Life { BOIL, FLOAT, FLOW, STILL }
+    /** What moves in it by itself: a surface that boils and what burns around it, a body that floats, air that flows, or nothing. */
+    enum class Life {
+        BOIL, BURN, FLOAT, FLOW, STILL;
+
+        /** How the picture behind lives, if the one in front lives like this. */
+        val behind get() = if (this == BOIL) BURN else this
+    }
 
     val look: LockLook = look.copy(scene = id)
 
