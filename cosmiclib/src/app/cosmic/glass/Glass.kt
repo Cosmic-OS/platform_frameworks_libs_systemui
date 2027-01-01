@@ -2,7 +2,6 @@ package app.cosmic.glass
 
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.snapshots.Snapshot
-import android.animation.ValueAnimator
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
@@ -21,6 +20,8 @@ import android.view.View
 import android.view.ViewTreeObserver
 import android.os.SystemClock
 import androidx.annotation.RequiresApi
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -53,6 +54,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.util.WeakHashMap
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -508,7 +511,12 @@ half4 main(float2 q) {
   float hair = 1.0 - smoothstep(0.35, 1.25, deep);
   float sheen = 1.0 - smoothstep(0.0, 8.0, deep);
   c += hair * (0.12 + 0.58 * lobe * lobe) + sheen * sheen * (0.03 + 0.17 * lobe);
-  c += uP.z * (0.2 * exp(-dot(q - uP.xy, q - uP.xy) / (3600.0 * uX * uX)));
+  if (uP.z > 0.0) {
+    // Pressed glass is thicker in the middle, and its upper edge throws a shadow into it.
+    float into = smoothstep(-9.0, 2.0, shape(q - float2(0.0, 5.0 * uX)).x / uX);
+    c *= 1.0 - 0.2 * uP.z * into * (1.0 - hair);
+    c += uP.z * (0.03 + 0.2 * exp(-dot(q - uP.xy, q - uP.xy) / (3600.0 * uX * uX)));
+  }
   c += (fract(sin(dot(q, float2(12.9898, 78.233))) * 43758.5453) - 0.5) / 160.0;
   return half4(half3(clamp(c, 0.0, 1.0) * within), half(within + shadow));
 }
@@ -608,7 +616,8 @@ fun Modifier.keepFor(backdrop: Backdrop, view: View, under: Backdrop? = null, li
 
 /**
  * A pane of glass under what this draws. [plain] stands in for it where glass can't be. A row of a long list draws its part of
- * a pane that goes on [above] and [below] it, so that together the rows look like one.
+ * a pane that goes on [above] and [below] it, so that together the rows look like one. A pane that is a button gives way under
+ * a finger if it is told of its [touch].
  */
 fun Modifier.glass(
     corner: Dp,
@@ -618,7 +627,8 @@ fun Modifier.glass(
     plain: Color = tint,
     above: Dp = 0.dp,
     below: Dp = 0.dp,
-): Modifier = this then GlassElement(corner, tint, kind, thickness, plain, above, below)
+    touch: InteractionSource? = null,
+): Modifier = this then GlassElement(corner, tint, kind, thickness, plain, above, below, touch)
 
 /** Marks what is kept for [backdrop], so that glass within it can tell. */
 private data class KeeperElement(val backdrop: Backdrop, val under: Backdrop?) : ModifierNodeElement<KeeperNode>() {
@@ -651,12 +661,15 @@ private data class GlassElement(
     val plain: Color,
     val above: Dp,
     val below: Dp,
+    val touch: InteractionSource?,
 ) :
     ModifierNodeElement<GlassNode>() {
     override fun create() = GlassNode(this)
 
     override fun update(node: GlassNode) {
+        val isOther = node.look.touch !== touch
         node.look = this
+        if (isOther) node.feel()
         node.invalidateDraw()
     }
 
@@ -676,6 +689,31 @@ private class GlassNode(var look: GlassElement) :
 
     override fun onAttach() {
         view = currentValueOf(LocalView).also { it.viewTreeObserver.addOnPreDrawListener(this) }
+        feel()
+    }
+
+    private val give = GlassTouch { if (isAttached) invalidateDraw() }
+    private var feeling: Job? = null
+    private val form = Matrix()
+
+    /** Listens to whatever presses this. */
+    fun feel() {
+        feeling?.cancel()
+        give.drop()
+        val touch = look.touch ?: return
+        feeling = coroutineScope.launch {
+            var held: PressInteraction.Press? = null
+            touch.interactions.collect {
+                when (it) {
+                    is PressInteraction.Press -> {
+                        held = it
+                        give.down(it.pressPosition.x, it.pressPosition.y)
+                    }
+                    is PressInteraction.Release -> if (it.press === held) give.up()
+                    is PressInteraction.Cancel -> if (it.press === held) give.up()
+                }
+            }
+        }
     }
 
     /**
@@ -697,6 +735,7 @@ private class GlassNode(var look: GlassElement) :
 
     override fun onDetach() {
         view?.viewTreeObserver?.removeOnPreDrawListener(this)
+        give.drop()
         view = null
         here = null
     }
@@ -743,12 +782,20 @@ private class GlassNode(var look: GlassElement) :
             canvas.clipRect(-size.width, if (above > 0) 0f else -size.height, 2 * size.width, if (look.below > 0.dp) size.height else 2 * size.height)
             canvas.translate(0f, -above)
         }
+        val isGiving = !isPart && !give.isAtRest
+        if (isGiving) {
+            give.shape(form, size.width, height, density)
+            whole.preConcat(form)
+            canvas.save()
+            canvas.concat(form)
+        }
         val drawn =
             behind != null &&
                 pane.draw(
                     canvas, behind, whole, size.width, height, look.corner.toPx(), look.tint, look.kind, density, look.thickness,
                     // The light has to end within the first row, or every row of a group would begin with it again.
                     fade = if (isPart) FADE * density else 0.9f * height,
+                    pressX = give.x, pressY = give.y, press = if (isGiving) give.firmness else 0f,
                 )
         if (!drawn) {
             val round = min(look.corner.toPx(), min(size.width, height) / 2)
@@ -756,6 +803,7 @@ private class GlassNode(var look: GlassElement) :
         }
         if (isPart) canvas.restore()
         drawContent()
+        if (isGiving) canvas.restore()
     }
 }
 
@@ -774,31 +822,76 @@ class GlassDrawable(
     private val plain = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = tint.toArgb() }
     private val at = Matrix()
     private val shape = android.graphics.Path()
-    private var glow = 0f
-    private var x = 0f
-    private var y = 0f
-    private var glowing: ValueAnimator? = null
+    private val touch = GlassTouch(::give)
+
+    /** How much larger and where the view was made last, to notice when something else moves it. */
+    private var wide = 1f
+    private var high = 1f
+    private var aside = 0f
+    private var down = 0f
+    private var homeX = 0f
+    private var homeY = 0f
+    private var isOurs = false
 
     override fun isStateful() = true
 
-    override fun setHotspot(x: Float, y: Float) {
-        this.x = x
-        this.y = y
-    }
+    override fun setHotspot(x: Float, y: Float) = touch.move(x, y)
 
     override fun onStateChange(state: IntArray): Boolean {
-        val to = if (android.R.attr.state_pressed in state) 1f else 0f
-        if (glowing?.isRunning != true && glow == to) return false
-        glowing?.cancel()
-        glowing = ValueAnimator.ofFloat(glow, to).apply {
-            duration = if (to > 0) 120 else 360
-            addUpdateListener {
-                glow = it.animatedValue as Float
-                invalidateSelf()
+        val now = android.R.attr.state_pressed in state
+        if (now == isPressed) return false
+        isPressed = now
+        if (now) {
+            // Sheets and what has a size of its own just now stay as they are.
+            if (touch.isAtRest) {
+                isOurs = kind != GlassKind.SHEET && beyond.isEmpty && view.isClickable && view.scaleX == 1f && view.scaleY == 1f
+                homeX = view.translationX
+                homeY = view.translationY
+                wide = 1f
+                high = 1f
+                aside = homeX
+                down = homeY
             }
-            start()
+            touch.down(touch.x, touch.y)
+        } else {
+            touch.up()
         }
         return true
+    }
+
+    /** Another background takes its place, which won't hear that the finger is gone. */
+    override fun setVisible(visible: Boolean, restart: Boolean): Boolean {
+        if (!visible && !touch.isAtRest) touch.up()
+        return super.setVisible(visible, restart)
+    }
+
+    private var isPressed = false
+
+    /** Lets the view follow the finger, with all that is on it. */
+    private fun give() {
+        invalidateSelf()
+        if (!isOurs) return
+        if (view.scaleX != wide || view.scaleY != high || view.translationX != aside || view.translationY != down) {
+            // Something else moves it now. What that leaves alone goes back to how it was.
+            isOurs = false
+            if (view.scaleX == wide) view.scaleX = 1f
+            if (view.scaleY == high) view.scaleY = 1f
+            if (view.translationX == aside) view.translationX = homeX
+            if (view.translationY == down) view.translationY = homeY
+            return
+        }
+        val density = view.resources.displayMetrics.density
+        val w = view.width.toFloat()
+        val h = view.height.toFloat()
+        view.scaleX = touch.swellX(w, h, density)
+        view.scaleY = touch.swellY(w, h, density)
+        view.translationX = homeX + touch.leanX(density)
+        view.translationY = homeY + touch.leanY(density)
+        wide = view.scaleX
+        high = view.scaleY
+        aside = view.translationX
+        down = view.translationY
+        if (touch.isAtRest) isOurs = false
     }
 
     override fun draw(canvas: Canvas) {
@@ -818,7 +911,7 @@ class GlassDrawable(
             shape.addRoundRect(0f, 0f, w, h, round, round, android.graphics.Path.Direction.CW)
             canvas.clipPath(shape)
         }
-        if (backdrop == null || !pane.draw(canvas, backdrop, at, w, h, round, tint, kind, density, thickness, pressX = x - box.left, pressY = y - box.top, press = glow)) {
+        if (backdrop == null || !pane.draw(canvas, backdrop, at, w, h, round, tint, kind, density, thickness, pressX = touch.x - box.left, pressY = touch.y - box.top, press = touch.firmness)) {
             canvas.drawRoundRect(0f, 0f, w, h, round, round, plain)
         }
         canvas.restore()
