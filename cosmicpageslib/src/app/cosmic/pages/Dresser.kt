@@ -87,6 +87,7 @@ class Dresser internal constructor(val activity: Activity, private val book: Pag
         decor.clipToPadding = false
         decor.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> sky.post(::spread) }
         window.setBackgroundDrawable(ColorDrawable(theme.world.top.toArgb()))
+        sky.joinSetup(window)
         window.isNavigationBarContrastEnforced = false
         // Apps that are made for an older Android paint the bars of the system themselves.
         window.statusBarColor = AndroidColor.TRANSPARENT
@@ -162,7 +163,7 @@ class Dresser internal constructor(val activity: Activity, private val book: Pag
         Dye.wear(activity, PhoneTheme.read(activity.contentResolver))
         if (!isDressed) return
         sky.follow(next)
-        activity.window.setBackgroundDrawable(ColorDrawable(next.world.top.toArgb()))
+        if (!sky.isBehind) activity.window.setBackgroundDrawable(ColorDrawable(next.world.top.toArgb()))
         bars()
         panes.forEach { it.second() }
         lists.values.forEach { dressed ->
@@ -589,7 +590,7 @@ class Dresser internal constructor(val activity: Activity, private val book: Pag
             row.setTag(R.id.cosmic_aside, null)
         }
         // The app has seen to that itself.
-        if (row.getTag(R.id.cosmic_pane) != null) return
+        if (row.getTag(R.id.cosmic_pane) != null || sky.isStep) return
         val at = list.getChildAdapterPosition(row)
         if (at !in 0..3 || row.background != null || lists.values.any { it.list === list && it.hero != null }) return
         if (row !is ViewGroup || row.descendants.none { it is TextView && it.isVisible && it.text.length > LONG }) return

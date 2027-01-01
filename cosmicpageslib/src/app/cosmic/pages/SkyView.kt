@@ -1,11 +1,17 @@
 package app.cosmic.pages
 
 import android.animation.ValueAnimator
+import android.app.WallpaperManager
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.View
 import android.view.ViewTreeObserver
+import android.view.Window
+import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -48,6 +54,15 @@ class SkyView(context: Context) : View(context) {
     var theme: PhoneTheme = PageLook.theme(context)
         private set
 
+    /** Whether this is a step of the setup. All of those have the same planet in the same place, whichever app they are from. */
+    var isStep = false
+        private set
+
+    /** Whether the wallpaper draws the sky, and this only keeps it for the glass. */
+    var isBehind = false
+        private set
+    private val place = IntArray(2)
+
     /** The planet of the page, which has risen as far as [risen], and stands where the theme's own would. */
     private var planet: Globe? = null
     private var risen = 1f
@@ -69,6 +84,18 @@ class SkyView(context: Context) : View(context) {
         followScenery()
     }
 
+    /** Makes this the sky of the setup, if the phone is being set up. The wizard has it as the wallpaper, which stays where it is when pages come and go. */
+    fun joinSetup(window: Window) {
+        if (Settings.Secure.getInt(context.contentResolver, Settings.Secure.USER_SETUP_COMPLETE, 1) != 0) return
+        show(null)
+        hero = STEP
+        isStep = true
+        if (WallpaperManager.getInstance(context).wallpaperInfo?.packageName != WIZARD) return
+        isBehind = true
+        window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+    }
+
     /** Goes over to [next]. */
     fun follow(next: PhoneTheme) {
         if (next == theme) return
@@ -84,7 +111,7 @@ class SkyView(context: Context) : View(context) {
 
     /** Lets [next] rise beside the title, or the theme's own planet if it is null. */
     fun show(next: Globe?) {
-        if (next === planet) return
+        if (next === planet || isStep) return
         planet = next
         rising?.cancel()
         openedAt = SystemClock.uptimeMillis()
@@ -119,11 +146,18 @@ class SkyView(context: Context) : View(context) {
         val wide = (height * 0.62f / width).coerceAtMost(1f)
         val at = if (wide == 1f) hero else Hero(hero.x, hero.y, hero.radius * wide)
         val hour = hour
-        backdrop.record(canvas, this, width, height, resources.displayMetrics.density) { sky ->
+        val sky = { sky: Canvas ->
             draw(sky) { drawAwayGas(theme, time, hour) }
             val planet = planet
             draw(sky) { drawAwayWorld(theme, time, hour, hero = at, planet = planet == null) }
             if (planet != null) draw(sky) { drawPlanet(planet, wide) }
+        }
+        val density = resources.displayMetrics.density
+        if (isBehind) {
+            getLocationOnScreen(place)
+            backdrop.hold(place[0], place[1], width, height, density, sky)
+        } else {
+            backdrop.record(canvas, this, width, height, density, sky = sky)
         }
         // Somebody may leave the phone at a page for long, so the sky comes to rest.
         val moves = theme.motion.pace > 0 && ValueAnimator.areAnimatorsEnabled() && now - openedAt < MOVES_FOR
@@ -164,6 +198,7 @@ class SkyView(context: Context) : View(context) {
         private const val FRAME = 32L
         private const val REST = 200L
         private const val MOVES_FOR = 30_000L
+        private const val WIZARD = "com.cosmic.setupwizard"
 
         /** One clock for all pages, so that the sky goes on from one to the next. */
         private var time = 12f
@@ -173,6 +208,9 @@ class SkyView(context: Context) : View(context) {
 
         /** The planet of a page, a little out of the picture so that the title has room. */
         private val PAGE = Hero(0.88f, 0.125f, 0.19f)
+
+        /** As on the pages of the wizard. */
+        private val STEP = Hero(0.92f, 0.70f, 0.44f)
 
         /** Rising from below, as on About phone. */
         val RISING = Hero(0.5f, 1.03f, 0.86f)
