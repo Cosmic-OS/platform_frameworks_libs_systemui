@@ -187,7 +187,8 @@ class Backdrop {
 }
 
 /**
- * How a pane is made. [CHIP] is for what is small, [SHEET] for what covers half the screen, and [CHOSEN] is full of colour.
+ * How a pane is made. [CHIP] is for what is small, [SHEET] for what covers half the screen, [CHOSEN] is full of colour,
+ * and [SMOKED] is a card whose text would be lost on what is behind it, as pale text is on ice.
  * [bend] is how far things at its edge are moved, counted in widths of the edge that bends, [zoom] how much larger things look through its middle, and [guard] how much more tint there is where
  * what is behind would swallow the text.
  */
@@ -196,6 +197,7 @@ enum class GlassKind(internal val bend: Float, internal val tint: Float, interna
     CHIP(2f, 0.5f, 0f, 0.06f, 0.24f),
     SHEET(2f, 1f, 0.12f, 0f, 0.24f),
     CHOSEN(1.8f, 0f, 0.74f, 0.04f, 0f),
+    SMOKED(2.1f, 1f, 0.46f, 0.05f, 0.36f),
 }
 
 /**
