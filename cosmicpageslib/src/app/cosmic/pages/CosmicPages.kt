@@ -2,7 +2,9 @@ package app.cosmic.pages
 
 import android.app.Activity
 import android.app.Application
+import android.content.ComponentCallbacks2
 import android.content.Context
+import android.content.res.Configuration
 import android.database.ContentObserver
 import android.os.Bundle
 import android.os.Handler
@@ -14,6 +16,7 @@ import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
 import androidx.fragment.app.FragmentManager
 import app.cosmic.core.Globe
+import app.cosmic.sky.Scenery
 import app.cosmic.world.PhoneTheme
 import app.cosmic.world.fetchAwaySky
 import java.util.WeakHashMap
@@ -60,6 +63,15 @@ object CosmicPages {
         // The pictures of the sky are on their way before the first page is.
         runCatching { fetchAwaySky(PhoneTheme.read(app.contentResolver)) }
         app.registerActivityLifecycleCallbacks(Watcher(book))
+        app.registerComponentCallbacks(object : ComponentCallbacks2 {
+            // The app is only kept in case it is opened again, and the pictures are most of what it takes.
+            override fun onTrimMemory(level: Int) {
+                if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) Scenery.letGo()
+            }
+
+            override fun onConfigurationChanged(config: Configuration) = Unit
+            @Deprecated("Deprecated in Java") override fun onLowMemory() = Unit
+        })
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) = dressers.values.toList().forEach(Dresser::follow)
         }

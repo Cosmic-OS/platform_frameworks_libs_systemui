@@ -33,9 +33,11 @@ import kotlin.math.sin
  * once it is there. Views ask with [listen].
  */
 object Scenery {
-    /** Enough for the largest home and the one that is being left. */
-    private const val ROOM = 150 * 1024
-    private val kept = object : LruCache<String, LivingPicture>(ROOM) {
+    /** Enough for the sky of a page and its planets, for the largest home, and for that and the one that is being left. In kB. */
+    private const val PAGE = 64 * 1024
+    private const val HOME = 56 * 1024
+    private const val TWO_HOMES = 150 * 1024
+    private val kept = object : LruCache<String, LivingPicture>(PAGE) {
         override fun sizeOf(key: String, value: LivingPicture) = value.image.width * value.image.height / 256
     }
     private val asked = mutableSetOf<String>()
@@ -57,6 +59,15 @@ object Scenery {
         }
         return null
     }
+
+    /** Makes room for whole homes. Only the home screen needs that. */
+    fun keepHomes() = kept.resize(TWO_HOMES)
+
+    /** Nobody sees the home screen, so only what it showed last is kept. */
+    fun keepLast() = kept.trimToSize(HOME)
+
+    /** Lets go of everything that is read again when somebody asks for it. A home screen has to be there at once. */
+    fun letGo() = if (kept.maxSize() == TWO_HOMES) keepLast() else kept.evictAll()
 
     private val listeners = CopyOnWriteArraySet<() -> Unit>()
 
