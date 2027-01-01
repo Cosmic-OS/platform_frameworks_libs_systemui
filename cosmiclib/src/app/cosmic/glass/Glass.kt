@@ -383,9 +383,14 @@ half4 main(float2 q) {
   mirror = mirror / max(most, 0.25) * min(most * 1.5 + 0.12, 1.0);
   float dark = 1.0 - smoothstep(0.1, 0.55, dot(c, EYE));
   c = max(mix(float3(dot(c, EYE)), c, 1.5), float3(0.0));
+  // Orange would turn olive if only its red were cut off.
+  c /= max(1.0, max(c.r, max(c.g, c.b)));
   float bright = clamp(dot(c, EYE), 0.0, 1.0);
-  float glare = uGuard.x > 0.5 ? 1.0 - smoothstep(0.15, 0.75, bright) : smoothstep(0.22, 0.8, bright);
-  c = mix(c, uT.rgb, min(uT.a + uGuard.y * glare, 0.94));
+  // What is too bright for the text on it gets more of the tint, but never so much that it ends up darker than what is less bright.
+  float glare = uGuard.x > 0.5 ? 1.0 - bright : bright;
+  float least = 1.0 / (1.0 - min(uGuard.y, 0.94));
+  float clear = (1.0 - uT.a) / sqrt(1.0 + (least * least - 1.0) * glare * glare);
+  c = mix(c, uT.rgb, min(1.0 - clear, 0.94));
   c += mirror * (0.1 + 0.3 * t * t * t) * (0.3 + 0.7 * dark) * max(1.0 - c, float3(0.0));
   c += 0.05 * (1.0 - smoothstep(0.0, uS, q.y - uR.y));
   float deep = max(-d, 0.0) / uX;
