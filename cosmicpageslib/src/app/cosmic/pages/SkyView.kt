@@ -127,7 +127,16 @@ class SkyView(context: Context) : View(context) {
         }
         // Somebody may leave the phone at a page for long, so the sky comes to rest.
         val moves = theme.motion.pace > 0 && ValueAnimator.areAnimatorsEnabled() && now - openedAt < MOVES_FOR
-        if (moves) postInvalidateDelayed(FRAME) else drawnAt = 0
+        when {
+            !moves -> drawnAt = 0
+            // Somebody scrolls the page, and every frame belongs to that.
+            backdrop.isStirred -> waitForCalm()
+            else -> postInvalidateDelayed(FRAME)
+        }
+    }
+
+    private fun waitForCalm() {
+        postDelayed({ if (backdrop.isStirred) waitForCalm() else invalidate() }, REST)
     }
 
     private fun DrawScope.drawPlanet(planet: Globe, wide: Float) {
@@ -153,6 +162,7 @@ class SkyView(context: Context) : View(context) {
 
     companion object {
         private const val FRAME = 32L
+        private const val REST = 200L
         private const val MOVES_FOR = 30_000L
 
         /** One clock for all pages, so that the sky goes on from one to the next. */

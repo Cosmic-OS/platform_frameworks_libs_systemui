@@ -377,6 +377,9 @@ half4 main(float2 at) {
 /** The surface of a sun: gas that flows round in cells and flickers. */
 private const val BOILING = """
 half4 main(float2 at) {
+    // Above the edge there is nothing that could boil.
+    float deep = 1.0 - length(at - uSun) / uRound;
+    if (deep < 0.0) return uPicture.eval(at);
     float2 p = at / uSize.x;
     float slow = uTime * 0.03;
     // Gas flows round in cells, so it goes along the edges of a cloud and not across them.
@@ -387,7 +390,6 @@ half4 main(float2 at) {
     n = noise(c);
     flow += float2(noise(c + float2(0.0, 0.12)) - n, n - noise(c + float2(0.12, 0.0))) * 3.2;
     // At the edge of the sun it stays inside.
-    float deep = 1.0 - length(at - uSun) / uRound;
     flow *= smoothstep(0.0, 0.12, deep) * 0.030 * uSize.x;
     // Two pictures of the same flow take turns, so that it never has to go back.
     float one = fract(uTime * 0.07);
@@ -433,8 +435,12 @@ half4 main(float2 at) {
     float bend = cloud(float2(along * 6.0 + uTime * 0.02, up * 7.0 - uTime * 0.06)) - 0.5;
     float tall = 0.035 + 0.17 * pow(noise(float2(along * 4.6 + 3.0, uTime * 0.035)), 2.2);
     float reach = clamp(1.0 - up / tall, 0.0, 1.0);
-    float2 q = float2(along * 30.0 + bend * 7.0 * (0.3 + up * 6.0), up * 9.0 - uTime * 0.2);
-    float gas = wisps(q) * reach * reach * 1.15;
+    float gas = 0.0;
+    // Most of the sky is higher than any of it, and then there is nothing to work out.
+    if (reach > 0.0) {
+        float2 q = float2(along * 30.0 + bend * 7.0 * (0.3 + up * 6.0), up * 9.0 - uTime * 0.2);
+        gas = wisps(q) * reach * reach * 1.15;
+    }
     float veil = cloud(float2(along * 15.0 + bend * 5.0, up * 6.0 - uTime * 0.09));
     veil = max(veil - 0.36, 0.0) * exp(-up * 9.0) * 1.1;
 
@@ -451,6 +457,7 @@ half4 main(float2 at) {
         float wide = (0.035 + 0.045 * seed) * (0.65 + 0.35 * grown);
         float top = (0.035 + 0.075 * hash(float2(seed, n))) * grown;
         float2 l = float2((along - here) / wide, up / max(top, 0.001));
+        if (abs(l.x) > 2.3 || l.y > 1.6) continue;
         // It leans, and the gas in it is never at rest.
         l.x += l.y * (seed - 0.5) * 0.7 + (noise(float2(up * 38.0 + n, uTime * 0.21 + n * 5.0)) - 0.5) * 0.4;
         float away = length(l);

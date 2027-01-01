@@ -3,7 +3,11 @@ package app.cosmic.glass
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.snapshots.Snapshot
 import android.animation.ValueAnimator
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
+import android.graphics.ColorSpace
+import android.graphics.HardwareBufferRenderer
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
@@ -11,12 +15,17 @@ import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.RuntimeShader
 import android.graphics.Shader
+import android.hardware.HardwareBuffer
+import android.os.Build
 import android.view.View
 import android.view.ViewTreeObserver
+import android.os.SystemClock
+import androidx.annotation.RequiresApi
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -49,20 +58,42 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * What stands behind glass: the sky as it was last drawn, once as it is and once blurred. Both are kept on the graphics card,
- * so a pane costs no more than two small pictures. Nothing here knows about the launcher.
+ * What stands behind glass: the sky as it was last drawn. One picture is made of it, clear and below that blurred, and every
+ * pane looks at that picture. So a pane is a single step for the graphics card, however many there are, and can move without
+ * anything being made anew. Nothing here knows about the launcher.
  */
 class Backdrop {
     private val sharp = RenderNode("CosmicSky").apply { setUseCompositingLayer(true, null) }
     private val soft = RenderNode("CosmicSkySoft").apply { setUseCompositingLayer(true, null) }
 
+    /** Both of them, as they stand in the picture. */
+    private val both = RenderNode("CosmicSkyBoth")
+
+    /** Panes still show the last picture while the next is made, so there are two that take turns. */
+    private val sheets = arrayOfNulls<Sheet>(2)
+    private var turn = 0
+    private var picture: BitmapShader? = null
+
     /** Where the sky begins, on the screen. */
     private val place = IntArray(2)
+
+    /** What the sky was like when it was last kept. Two halves of the same page would keep the same sky twice. */
+    private var keptLike: Any? = null
+
+    private var stirredAt = 0L
+
+    /** Whether something in front of the sky is on the move. A sky that drifts by itself rests then, as nobody looks at it. */
+    val isStirred get() = SystemClock.uptimeMillis() - stirredAt < CALM
+
+    /** Something in front of the sky has moved. */
+    fun stir() {
+        stirredAt = SystemClock.uptimeMillis()
+    }
 
     var isReady = false
         private set
 
-    /** Changes with every new picture of the sky. The system refreshes a shared picture only where it is first seen, so panes ask. */
+    /** Changes with every new picture of the sky, so that panes are drawn again. */
     var version by mutableIntStateOf(0)
         private set
 
@@ -79,17 +110,33 @@ class Backdrop {
     fun followMoves() = watchers.forEach { (view, was) ->
         if (!view.isShown) return@forEach
         view.getLocationOnScreen(spot)
-        if (!spot.contentEquals(was)) view.invalidate()
+        if (!spot.contentEquals(was)) {
+            stir()
+            view.invalidate()
+        }
     }
 
     /**
      * Draws a sky of [width] by [height] onto [canvas] and keeps it. If it is only something that stands before a sky, such as
-     * a page full of pictures, [under] is that sky, and glass shows both.
+     * a page full of pictures, [under] is that sky, and glass shows both. Whoever can say what the sky is [like] gives that, and it
+     * is only kept again when it is like something else.
      */
-    fun record(canvas: Canvas, from: View, width: Int, height: Int, density: Float, under: Backdrop? = null, sky: (Canvas) -> Unit) {
+    fun record(canvas: Canvas, from: View, width: Int, height: Int, density: Float, under: Backdrop? = null, like: () -> Any? = { null }, sky: (Canvas) -> Unit) {
         if (!canvas.isHardwareAccelerated || width <= 0 || height <= 0) return sky(canvas)
+        // Android may throw away what a node has to draw once nothing shows it any more.
+        val isKept = picture != null && sharp.hasDisplayList() && keptLike != null && like() == keptLike && sharp.width == width && sharp.height == height
+        if (isKept && isReady) {
+            canvas.drawRenderNode(sharp)
+            return
+        }
         from.getLocationOnScreen(place)
-        keep(width, height, density, under, sky)
+        if (isKept) {
+            isReady = true
+        } else {
+            keep(width, height, density, under, sky)
+            // Asked afterwards, as drawing it may have told what it is like.
+            keptLike = like()
+        }
         canvas.drawRenderNode(sharp)
         tell()
     }
@@ -114,11 +161,46 @@ class Backdrop {
         }
         sky(kept)
         sharp.endRecording()
-        soften()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        val wide = (width * FINE).roundToInt().coerceAtLeast(1)
+        val high = (height * FINE).roundToInt().coerceAtLeast(1)
+        val w = (width / COARSE).roundToInt().coerceAtLeast(1)
+        val h = (height / COARSE).roundToInt().coerceAtLeast(1)
+        soft.setPosition(0, 0, w, h)
+        soft.beginRecording().apply {
+            scale(w / width.toFloat(), h / height.toFloat())
+            drawRenderNode(sharp)
+        }
+        soft.endRecording()
         val blur = BLUR * density / COARSE
         soft.setRenderEffect(RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP))
+        both.setPosition(0, 0, wide, high + h)
+        both.beginRecording().apply {
+            save()
+            scale(wide / width.toFloat(), high / height.toFloat())
+            drawRenderNode(sharp)
+            restore()
+            translate(0f, high.toFloat())
+            drawRenderNode(soft)
+        }
+        both.endRecording()
+        turn = 1 - turn
+        val sheet = sheets[turn]?.takeIf { it.width == wide && it.height == high + h } ?: Sheet(wide, high + h).also {
+            sheets[turn]?.close()
+            sheets[turn] = it
+        }
+        // The graphics card does one thing after the other, so this is done before anything is drawn that looks at it.
+        val seen = sheet.draw(both) ?: return
+        picture = BitmapShader(seen, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { filterMode = BitmapShader.FILTER_MODE_LINEAR }
+        size[0] = wide.toFloat()
+        size[1] = high.toFloat()
+        size[2] = w.toFloat()
+        size[3] = h.toFloat()
         isReady = true
     }
+
+    /** How large the clear and the blurred sky are in the picture. */
+    private val size = FloatArray(4)
 
     private fun tell() {
         // Read without being noticed: a sky that saw its own number change would draw itself for ever.
@@ -126,63 +208,85 @@ class Backdrop {
         watchers.keys.forEach { if (it.isShown) it.postInvalidateOnAnimation() }
     }
 
-    private fun soften() {
-        val w = (sharp.width / COARSE).roundToInt()
-        val h = (sharp.height / COARSE).roundToInt()
-        soft.setPosition(0, 0, w, h)
-        soft.beginRecording().apply {
-            scale(w / sharp.width.toFloat(), h / sharp.height.toFloat())
-            drawRenderNode(sharp)
-        }
-        soft.endRecording()
+    /** Nobody sees the sky for now. Its picture is kept, so that it is there at once the next time. */
+    fun rest() {
+        isReady = false
+        val spare = 1 - turn
+        sheets[spare]?.close()
+        sheets[spare] = null
     }
 
     fun forget() {
         isReady = false
+        keptLike = null
+        picture = null
         sharp.discardDisplayList()
         soft.discardDisplayList()
+        both.discardDisplayList()
+        for (i in sheets.indices) {
+            sheets[i]?.close()
+            sheets[i] = null
+        }
     }
 
+    private val toSky = Matrix()
+    private val numbers = FloatArray(9)
+
     /**
-     * Draws the sky as it is, and beside it at [apart] the blurred one, seen from something at [fromScreen]. Beside both, [up]
-     * wide, is what a pane mirrors: the blurred sky from as far above it as [reach], made small.
+     * Lets [shader] look at the sky from a pane that stands at [toScreen], with [pad] around it. It mirrors what is up to [reach]
+     * above it. False if there is nothing to see.
      */
-    internal fun draw(canvas: Canvas, fromScreen: Matrix, pad: Float, apart: Float, height: Float, up: Float, reach: Float) {
-        // The system drops a picture as soon as nothing on the screen shows it, and the next pane would be black.
-        if (!soft.hasDisplayList()) soften()
-        for (blurred in 0..1) {
-            canvas.save()
-            val left = blurred * apart
-            canvas.clipRect(left, 0f, left + apart, height)
-            canvas.translate(left + pad, pad)
-            canvas.concat(fromScreen)
-            canvas.translate(place[0].toFloat(), place[1].toFloat())
-            if (blurred == 1) {
-                canvas.scale(sharp.width / soft.width.toFloat(), sharp.height / soft.height.toFloat())
-                canvas.drawRenderNode(soft)
-            } else {
-                canvas.drawRenderNode(sharp)
-            }
-            canvas.restore()
-        }
+    internal fun showIn(shader: RuntimeShader, toScreen: Matrix, pad: Float, reach: Float): Boolean {
+        val picture = picture ?: return false
+        toSky.set(toScreen)
+        toSky.preTranslate(-pad, -pad)
+        toSky.postTranslate(-place[0].toFloat(), -place[1].toFloat())
+        toSky.postScale(size[0] / sharp.width, size[1] / sharp.height)
+        toSky.getValues(numbers)
+        val down = numbers[Matrix.MSCALE_Y]
+        // A pane that has just begun to grow has no size, and nothing in it can be seen.
+        if (down == 0f || numbers[Matrix.MSCALE_X] == 0f && numbers[Matrix.MSKEW_X] == 0f) return false
+        shader.setInputShader("sky", picture)
+        shader.setFloatUniform("uTurn", numbers[Matrix.MSCALE_X], numbers[Matrix.MSKEW_Y], numbers[Matrix.MSKEW_X], down)
+        shader.setFloatUniform("uMove", numbers[Matrix.MTRANS_X], numbers[Matrix.MTRANS_Y])
+        shader.setFloatUniform("uSky", size[0], size[1], size[2], size[3])
         // Nothing is above the sky, so a pane at its top mirrors what is around it.
-        val highest = floatArrayOf(place[0].toFloat(), place[1].toFloat()).also(fromScreen::mapPoints)[1]
-        canvas.save()
-        canvas.clipRect(2 * apart, 0f, 2 * apart + up, height)
-        canvas.translate(2 * apart, 0f)
-        canvas.scale(up / apart, height / reach)
-        canvas.translate(pad, -max(-reach, highest))
-        canvas.concat(fromScreen)
-        canvas.translate(place[0].toFloat(), place[1].toFloat())
-        canvas.scale(sharp.width / soft.width.toFloat(), sharp.height / soft.height.toFloat())
-        canvas.drawRenderNode(soft)
-        canvas.restore()
+        shader.setFloatUniform("uAbove", max(pad - reach, -numbers[Matrix.MTRANS_Y] / down), reach)
+        return true
+    }
+
+    /** One picture of the sky that the graphics card can draw into and look at. */
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private class Sheet(val width: Int, val height: Int) {
+        private val buffer = HardwareBuffer.create(width, height, HardwareBuffer.RGBA_8888, 1, HardwareBuffer.USAGE_GPU_COLOR_OUTPUT or HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE)
+        private val renderer = HardwareBufferRenderer(buffer)
+
+        fun draw(what: RenderNode): Bitmap? {
+            renderer.setContentRoot(what)
+            renderer.obtainRenderRequest().setColorSpace(SRGB).draw({ it.run() }) { it.fence.close() }
+            // A new one each time, or the graphics card might go on showing what it has seen in it before.
+            return Bitmap.wrapHardwareBuffer(buffer, SRGB)
+        }
+
+        fun close() {
+            renderer.setContentRoot(null)
+            renderer.close()
+            buffer.close()
+        }
     }
 
     private companion object {
+        val SRGB: ColorSpace = ColorSpace.get(ColorSpace.Named.SRGB)
+
+        /** What share of its pixels the clear sky has behind glass, which enlarges and bends it anyway. */
+        const val FINE = 0.75f
+
         /** How many times smaller the blurred sky is, and how wide it is blurred in dp. */
         const val COARSE = 5f
         const val BLUR = 10f
+
+        /** How long after the last move the sky rests, in ms. */
+        const val CALM = 180L
     }
 }
 
@@ -218,15 +322,15 @@ private const val EARLIEST = 1.53f
  * mirrors the sky above it, most of all where it is dark behind.
  */
 class GlassPane {
-    private val node = RenderNode("CosmicGlass")
     private val shader = RuntimeShader(GLASS)
+    private val glass = Paint()
     private var made: List<Any>? = null
-    private val fromScreen = Matrix()
     private val paper = Paint(Paint.ANTI_ALIAS_FLAG)
 
     /**
      * Draws a pane of [width] by [height] at the canvas's origin. [toScreen] is where that is on the screen, [glass] how thick
-     * it is from 0 to 1, [press] where a finger rests and how firmly, and [fade] how far down the light from above reaches.
+     * it is from 0 to 1, [press] where a finger rests and how firmly, [fade] how far down the light from above reaches, and [alpha] how
+     * much of the pane there is at all.
      * False if there is nothing to see through.
      */
     fun draw(
@@ -244,29 +348,23 @@ class GlassPane {
         pressY: Float = 0f,
         press: Float = 0f,
         fade: Float = 0.9f * height,
+        alpha: Float = 1f,
     ): Boolean {
         if (width < 1f || height < 1f) return false
         if (solid) {
             val round = min(corner, min(width, height) / 2)
-            canvas.drawRoundRect(0f, 0f, width, height, round, round, paper.apply { color = tint.copy(alpha = 1f).toArgb() })
+            canvas.drawRoundRect(0f, 0f, width, height, round, round, paper.apply { color = tint.copy(alpha = alpha.coerceIn(0f, 1f)).toArgb() })
             return true
         }
         if (!behind.isReady || !canvas.isHardwareAccelerated) return false
-        if (!toScreen.invert(fromScreen)) return false
         val pad = PAD * density
-        val apart = kotlin.math.ceil(width + 2 * pad)
-        val high = kotlin.math.ceil(height + 2 * pad)
+        if (!behind.showIn(shader, toScreen, pad, REACH * density)) return false
         val now = listOf(width, height, corner, tint, kind, glass, pressX, pressY, press, fade)
-        val up = kotlin.math.ceil(apart / 4)
-        node.setPosition(0, 0, (apart * 2 + up).toInt(), high.toInt())
-        behind.draw(node.beginRecording(), fromScreen, pad, apart, high, up, REACH * density)
-        node.endRecording()
         if (now != made) {
             made = now
             val pale = tint.luminance() > 0.5f
             val shade = if (pale || kind == GlassKind.CHOSEN || kind == GlassKind.SHEET) 1f else 0.8f
             val fill = ((0.02f + 0.28f * glass + if (pale) 0.1f else 0f) * kind.tint + kind.more).coerceAtMost(0.92f)
-            shader.setFloatUniform("uApart", apart, high)
             shader.setFloatUniform("uS", maxOf(fade, 1f))
             shader.setFloatUniform("uR", pad, pad, width, height)
             val (reach, square) = cornerOf(corner, width, height)
@@ -281,19 +379,19 @@ class GlassPane {
                 else -> (0.04f + 0.6f * glass * glass) * (1f - 0.3f * small)
             }
             shader.setFloatUniform("uF", frost)
-            shader.setFloatUniform("uUp", up)
             shader.setFloatUniform("uX", density)
             shader.setFloatUniform("uBend", kind.bend)
             shader.setFloatUniform("uZoom", kind.zoom)
             shader.setFloatUniform("uGuard", if (pale) 1f else 0f, kind.guard * if (pale) 1.35f else 1f)
             shader.setFloatUniform("uL", LIGHT_X, LIGHT_Y)
             shader.setFloatUniform("uP", pressX + pad, pressY + pad, press)
-            node.setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader, "sky"))
         }
+        // Its numbers are read when it is given to the paint, so that has to be done again.
+        this.glass.shader = shader
+        this.glass.alpha = (255 * alpha).roundToInt().coerceIn(0, 255)
         canvas.save()
         canvas.translate(-pad, -pad)
-        canvas.clipRect(0f, 0f, apart, high)
-        canvas.drawRenderNode(node)
+        canvas.drawRect(0f, 0f, width + 2 * pad, height + 2 * pad, this.glass)
         canvas.restore()
         return true
     }
@@ -312,8 +410,10 @@ class GlassPane {
         private const val GLASS =
             """
 uniform shader sky;
-uniform float2 uApart;
-uniform float uUp;
+uniform float2x2 uTurn;
+uniform float2 uMove;
+uniform float4 uSky;
+uniform float2 uAbove;
 uniform float4 uR;
 uniform float4 uT;
 uniform float2 uC;
@@ -326,15 +426,18 @@ uniform float2 uGuard;
 uniform float2 uL;
 uniform float3 uP;
 const float3 EYE = float3(0.2126, 0.7152, 0.0722);
+float3 clearly(float2 p) {
+  return float3(sky.eval(clamp(uTurn * p + uMove, float2(0.5), uSky.xy - 0.5)).rgb);
+}
+float3 softly(float2 p) {
+  float2 at = (uTurn * p + uMove) / uSky.xy * uSky.zw;
+  return float3(sky.eval(float2(0.0, uSky.y) + clamp(at, float2(0.5), uSky.zw - 0.5)).rgb);
+}
 float3 seen(float2 p, float f) {
-  p = clamp(p, float2(1.0), uApart - 1.0);
-  float3 a = float3(sky.eval(p).rgb);
-  float3 b = float3(sky.eval(p + float2(uApart.x, 0.0)).rgb);
-  return mix(a, b, clamp(f * 2.0, 0.0, 1.0));
+  return mix(clearly(p), softly(p), clamp(f * 2.0, 0.0, 1.0));
 }
 """ + SHAPE + """
 half4 main(float2 q) {
-  if (q.x > uApart.x) return half4(0.0);
   float3 s = shape(q);
   float d = s.x;
   float2 g = s.yz;
@@ -379,7 +482,7 @@ half4 main(float2 q) {
   // Both edges look up, the closer to them the farther, and the sides look inwards.
   float edge = 0.5 + abs(out1.y) / uR.w;
   float2 m = float2(q.x - g.x * t * t * 60.0 * uX, 0.92 - 0.75 * (0.35 * min(edge, 1.0) + 0.65 * t));
-  float3 mirror = float3(sky.eval(float2(2.0 * uApart.x + clamp(m.x * uUp / uApart.x, 1.0, uUp - 1.0), m.y * uApart.y)).rgb);
+  float3 mirror = softly(float2(m.x, uAbove.x + m.y * uAbove.y));
   mirror = max(mix(float3(dot(mirror, EYE)), mirror, 1.6), float3(0.0));
   float most = max(mirror.r, max(mirror.g, mirror.b));
   mirror = mirror / max(most, 0.25) * min(most * 1.5 + 0.12, 1.0);
@@ -482,21 +585,26 @@ float3 shape(float2 p) {
 /** What glass looks through here. Null where there is no sky of ours, and then panes are plain. */
 val LocalBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 
-/** Keeps what this draws for the glass in front of it, before the sky [under] it if there is one. [moving] reads whatever makes it move. */
+/**
+ * Keeps what this draws for the glass in front of it, before the sky [under] it if there is one. [moving] reads whatever makes
+ * it move. [like] says what the sky is like, if it can: as long as that is the same, it isn't kept again.
+ */
 @Composable
-fun Modifier.keepFor(backdrop: Backdrop, view: View, under: Backdrop? = null, moving: () -> Unit): Modifier =
-    this then
+fun Modifier.keepFor(backdrop: Backdrop, view: View, under: Backdrop? = null, like: () -> Any? = { null }, moving: () -> Unit): Modifier {
+    val alike by rememberUpdatedState(like)
+    return this then
         remember(backdrop, view, under) {
             // A layer of its own, so that glass in front of it can change without the sky being drawn again.
             Modifier.then(KeeperElement(backdrop, under)).graphicsLayer().drawWithContent {
                 moving()
                 val scope = this
                 under?.version
-                backdrop.record(drawContext.canvas.nativeCanvas, view, size.width.roundToInt(), size.height.roundToInt(), density, under) { canvas ->
+                backdrop.record(drawContext.canvas.nativeCanvas, view, size.width.roundToInt(), size.height.roundToInt(), density, under, alike) { canvas ->
                     draw(this, layoutDirection, ComposeCanvas(canvas), size) { scope.drawContent() }
                 }
             }
         }
+}
 
 /**
  * A pane of glass under what this draws. [plain] stands in for it where glass can't be. A row of a long list draws its part of
@@ -616,6 +724,7 @@ private class GlassNode(var look: GlassElement) :
         now.preScale((to.x - from.x) / here.size.width, (to.y - from.y) / here.size.height)
         if (now == place) return
         place.set(now)
+        currentValueOf(LocalBackdrop)?.stir()
         invalidateDraw()
     }
 

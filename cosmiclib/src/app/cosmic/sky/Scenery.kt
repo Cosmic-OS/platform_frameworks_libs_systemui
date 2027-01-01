@@ -41,7 +41,14 @@ object Scenery {
         override fun sizeOf(key: String, value: LivingPicture) = value.image.width * value.image.height / 256
     }
     private val asked = mutableSetOf<String>()
-    private var arrived by mutableIntStateOf(0)
+
+    /** Changes whenever a picture has arrived. */
+    var arrived by mutableIntStateOf(0)
+        private set
+
+    /** How often a picture was asked for that wasn't there. What is drawn in between without any more of them is complete. */
+    var missed = 0
+        private set
 
     /** The picture [name], such as "sun/back", or null while it is on its way. [small] is a share of its size, for when it is far away. */
     fun of(name: String, life: LockScene.Life = LockScene.Life.STILL, small: Int = 1): LivingPicture? {
@@ -50,6 +57,7 @@ object Scenery {
         kept[key]?.let { return it }
         // A still for the lock screen is drawn on a thread of its own, once and for all.
         if (!Looper.getMainLooper().isCurrentThread) return read(key, name, life, small)
+        missed++
         synchronized(asked) { if (!asked.add(key)) return null }
         thread(name = "Scenery") {
             // What can't be read isn't asked for again.
