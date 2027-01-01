@@ -7,9 +7,11 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.AbsListView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.compose.ui.graphics.Color
@@ -101,6 +103,29 @@ object AppLook {
             addState(intArrayOf(), pane(GlassKind.CHIP, PageLook.tint(view.context, dresser.theme)))
         }
         view.setPadding(l, t, r, b)
+    }
+
+    /** Puts the planet of the theme in the place of [image], which a page shows while there is nothing on it. */
+    @JvmStatic
+    fun planet(dresser: Dresser, image: ImageView) {
+        val room = image.parent as? LinearLayout ?: return
+        val at = room.indexOfChild(image)
+        if (room.getChildAt(at - 1) is GlobeView) return
+        val view = GlobeView(image.context)
+        dresser.wear(view) {
+            view.globe = dresser.theme.world.globe
+            view.pace = dresser.theme.motion.pace
+        }
+        // A phone that lies on its side has little room below it.
+        val high = if (image.resources.configuration.screenHeightDp < 480) 84 else 150
+        val size = (high * image.resources.displayMetrics.density).toInt()
+        val old = image.layoutParams as LinearLayout.LayoutParams
+        room.addView(view, at, LinearLayout.LayoutParams(size, size).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            topMargin = maxOf(old.topMargin, 0)
+        })
+        // The app still says when it is to be seen.
+        image.layoutParams = LinearLayout.LayoutParams(0, 0)
     }
 
     /** A quiet round key on a card, which lights up when it is pressed. */
