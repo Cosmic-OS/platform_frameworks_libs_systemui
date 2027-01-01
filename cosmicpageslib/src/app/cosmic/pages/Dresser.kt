@@ -50,12 +50,14 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager.widget.ViewPager
 import androidx.viewpager2.widget.ViewPager2
 import app.cosmic.glass.GlassKind
+import app.cosmic.glass.KnobDrawable
 import app.cosmic.views.Segments
 import app.cosmic.world.PhoneTheme
 import com.google.android.material.appbar.AppBarLayout
 import com.google.android.material.appbar.CollapsingToolbarLayout
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
+import com.google.android.material.materialswitch.MaterialSwitch
 
 /** Puts one activity under the theme's sky: its title on the sky, its groups of settings on glass, and the planet of its page above them. */
 class Dresser internal constructor(val activity: Activity, private val book: PageBook) {
@@ -512,8 +514,21 @@ class Dresser internal constructor(val activity: Activity, private val book: Pag
                     part.iconTint = inks()
                 }
             }
+            part is MaterialSwitch -> knob(part)
             part is ImageView || part is CompoundButton || part is ProgressBar -> Unit
             else -> painted(part)
+        }
+    }
+
+    /** The knob of a switch turns into a drop of glass while it is held and while it moves. */
+    private fun knob(switch: MaterialSwitch) {
+        switch.setTag(R.id.cosmic_pane, true)
+        val size = switch.thumbDrawable?.intrinsicWidth?.takeIf { it > 0 } ?: (32 * density).toInt()
+        switch.thumbDrawable = KnobDrawable(switch, size, { switch.trackDrawable?.bounds ?: Rect() }) { share ->
+            val isOn = android.R.attr.state_checked
+            val others = switch.drawableState.filter { it != isOn }.toIntArray()
+            val colours = switch.trackTintList
+            if (colours == null) theme.accent.toArgb() else ColorUtils.blendARGB(colours.getColorForState(others, 0), colours.getColorForState(others + isOn, 0), share)
         }
     }
 
