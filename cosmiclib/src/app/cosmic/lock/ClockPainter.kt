@@ -113,7 +113,9 @@ class ClockPainter(private val context: Context) {
     fun clear(clock: Clock, moment: Moment, width: Float, height: Float, top: Float): Clock {
         if (clock.dateAt != Place.ABOVE || small(clock, moment).isEmpty()) return clock
         cleared?.let { if (it.clock == clock && it.digits == moment.hours.length && it.width == width && it.height == height) return it.found }
-        val over = top - bounds(clock, moment, width, height).top
+        // Measured with the narrowest time, which is the tallest, so that the clock has one place all day.
+        val tallest = moment.copy(hours = "1".repeat(moment.hours.length), minutes = "11")
+        val over = top - bounds(clock, tallest, width, height).top
         val found = if (over > 0f) clock.copy(y = clock.y + over / height) else clock
         cleared = Fit(clock, moment.hours.length, width, height, found)
         return found
@@ -211,11 +213,18 @@ class ClockPainter(private val context: Context) {
         val high = raws.maxOf { it.glyph.height }
         val lead = high * (0.03f + 0.4f * clock.lead)
         val widest = widths.max()
+        // A time with many ones, or with one digit for the hour, is narrow. It is larger than others for that, but not so
+        // much that it runs into what is around it.
+        val leastWide = if (clock.lines != Lines.ONE) 0f else {
+            val zero = ClockFaces.glyph(context, clock.face, '0', clock.weight, clock.tall).width
+            val full = widest + raws.filter { it.part != Part.COLON }.map { max(0f, zero - it.glyph.width) }.sum()
+            if (moment.hours.length == 1) (full + zero + gap) / GROWTH_SHORT else full / GROWTH
+        }
         val tallest = high * rows.size + lead * (rows.size - 1)
         val isSideways = clock.lines == Lines.SIDEWAYS
         // On a wide screen the clock keeps the size it has on a phone of that height.
         val room = min(width, height * 0.52f)
-        var scale = room * clock.size / (if (isSideways) tallest else widest)
+        var scale = room * clock.size / (if (isSideways) tallest else max(widest, leastWide))
         scale = min(scale, height * 0.72f / (if (isSideways) widest else tallest))
         val centreX = width * clock.x
         val centreY = height * clock.y
@@ -409,5 +418,9 @@ class ClockPainter(private val context: Context) {
     private companion object {
         /** The weight of a line on the always-on display. */
         const val HAIR = 0.03f
+
+        /** How much larger than a time as wide as 20:00 a narrow one may be, and one with a single digit for the hour. */
+        const val GROWTH = 1.12f
+        const val GROWTH_SHORT = 1.25f
     }
 }
